@@ -20,13 +20,13 @@ protocols, sanctioned wallets), and get a list of leads instead of a wall of wal
 - **Open data.** Address labels live in this repository with a source for every entry,
   so anyone can review, correct and extend them.
 
-## Coverage (first release)
+## Coverage
 
-| Chain    | Assets traced                         |
-|----------|---------------------------------------|
-| Bitcoin  | BTC                                   |
-| Ethereum | ETH, USDT, USDC (and any ERC-20)      |
-| Tron     | TRX, USDT (and any TRC-20)            |
+| Chain    | Assets traced                         | Status                         |
+|----------|---------------------------------------|--------------------------------|
+| Bitcoin  | BTC                                   | available (0.1)                |
+| Ethereum | ETH, USDT, USDC (and any ERC-20)      | planned (Phase 4)              |
+| Tron     | TRX, USDT (and any TRC-20)            | planned (Phase 4)              |
 
 Why these: they carry most of the value in fraud, scam and ransomware cases, and each one
 has a free data source. See [docs/decisions](docs/decisions) for the reasoning.
@@ -90,4 +90,6 @@ Public APIs can see which addresses you look up. For sensitive work, run your ow
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). Third-party components and their licences are
+listed in [app/src-tauri/THIRD_PARTY_NOTICES.md](app/src-tauri/THIRD_PARTY_NOTICES.md),
+which is installed with the app.
