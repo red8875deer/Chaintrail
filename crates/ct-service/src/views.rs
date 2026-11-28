@@ -335,3 +335,54 @@ pub struct AccountTraceView {
     pub graph: ct_trace::account::AccountGraphView,
     pub generated_at: u64,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountAddressRequest {
+    pub chain: Chain,
+    pub address: String,
+    /// Continue from an earlier page (`next` of the previous view).
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountSummaryView {
+    pub is_contract: bool,
+    pub contract_name: Option<String>,
+    pub tx_count: u64,
+    pub token_transfer_count: u64,
+    /// Native balance in base units.
+    #[serde(with = "ct_trace::account::report::units")]
+    pub balance: u128,
+    pub first_seen: Option<u64>,
+    pub last_seen: Option<u64>,
+}
+
+/// One movement of the address, as its activity list shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AddressTransferView {
+    pub tx_hash: String,
+    pub block_height: u64,
+    pub time: u64,
+    /// "in" or "out" for this address.
+    pub direction: String,
+    pub counterparty: String,
+    pub counterparty_label: Option<LabelView>,
+    pub kind: ct_core::TransferKind,
+    pub asset: AssetView,
+    #[serde(with = "ct_trace::account::report::units")]
+    pub amount: u128,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountAddressView {
+    pub chain: Chain,
+    pub address: String,
+    pub native: AssetView,
+    pub summary: AccountSummaryView,
+    pub labels: Vec<LabelView>,
+    /// Most recent movements of every asset, newest first.
+    pub transfers: Vec<AddressTransferView>,
+    /// Cursor for older movements; `None` when there are no more.
+    pub next: Option<String>,
+}
