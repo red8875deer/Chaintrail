@@ -83,6 +83,10 @@ pub async fn trace_bitcoin(
         summaries: HashMap::new(),
         failed_checks: HashMap::new(),
         budget_branches: 0,
+        pure: HashSet::new(),
+        verdicts: HashMap::new(),
+        sample_failed: None,
+        shapes: HashMap::new(),
         samples: HashMap::new(),
         leads: Vec::new(),
         lead_index: HashMap::new(),
@@ -191,12 +195,20 @@ pub async fn trace_bitcoin(
 
     // A label on the start address is reported too (it never stops the trace there).
     // Forward from a whole transaction, its outputs are checked as endpoints instead.
-    if !t.whole_tx_seed {
-        t.start_addresses = seed_outputs
+    // The start's own addresses are never endpoints: the chosen output's address, or for a
+    // whole transaction the sender's (its input addresses: change back to them is theirs).
+    t.start_addresses = if t.whole_tx_seed {
+        seed_tx
+            .inputs
+            .iter()
+            .filter_map(|i| i.address.clone())
+            .collect()
+    } else {
+        seed_outputs
             .iter()
             .filter_map(|(_, a, _)| a.clone())
-            .collect();
-    }
+            .collect()
+    };
     let start_outputs: &[(u32, Option<Address>, u64)] =
         if t.whole_tx_seed && config.direction == Direction::Forward {
             &[]
@@ -212,6 +224,11 @@ pub async fn trace_bitcoin(
     }
     match config.direction {
         Direction::Forward => {
+            if carried_mixing.is_none() {
+                for (vout, _, _) in &seed_outputs {
+                    t.pure.insert(format!("{}:{vout}", seed_tx.txid));
+                }
+            }
             let coins = seed_outputs
                 .into_iter()
                 .zip(traced_values.iter())
@@ -293,7 +310,14 @@ pub async fn trace_bitcoin(
                     evidence,
                 }
             }
-            other => other,
+            // A label is still the label: the title says the route may not hold.
+            other => {
+                if !l.title.contains("unconfirmed") {
+                    l.title
+                        .push_str(" (reached through an unconfirmed transaction)");
+                }
+                other
+            }
         };
         l.confidence = l
             .confidence
@@ -395,6 +419,17 @@ struct Tracer<'a> {
     failed_checks: HashMap<Address, StopReason>,
     /// Branches cut by the transaction budget so far.
     budget_branches: u32,
+    /// Coins whose whole value is traced funds never mixed with others (forward): only such
+    /// inputs count as traced when deciding whether a transaction mixes.
+    pure: HashSet<String>,
+    /// The service verdict per transaction (decided once: every traced input of a sweep
+    /// gets the same answer).
+    verdicts: HashMap<String, (Option<Confidence>, Option<String>)>,
+    /// Each transaction's shape, classified once (a sweep is reached by every input).
+    shapes: HashMap<String, TxShape>,
+    /// A sample lookup (input ages, CoinJoin or coinbase origins) failed while deciding a
+    /// transaction's shape: that decision is not trustworthy.
+    sample_failed: Option<StopReason>,
     /// Transactions fetched only to look at, outside the trace's budget (`sample_tx`).
     samples: HashMap<String, UtxoTx>,
     leads: Vec<Lead>,
@@ -428,6 +463,9 @@ pub const MAX_BUDGET_LEADS: u32 = 200;
 
 /// Address lookups allowed per transaction of the budget (`max_txs`).
 pub const ADDRESS_CHECKS_PER_TX: u32 = 3;
+/// A payout is "newly mined coins" at High only when the sampled (coinbase) inputs hold at
+/// least this share of its input value; otherwise Medium.
+pub const MINED_HIGH_COVERAGE_PCT: u64 = 50;
 
 /// A non-coinbase transaction whose outputs exceed its inputs: the data is wrong.
 fn inconsistent(tx: &UtxoTx) -> bool {
@@ -551,16 +589,26 @@ impl<'a> Tracer<'a> {
             return Some(t.clone());
         }
         if self.samples.len() as u32 >= self.config.max_txs {
+            self.sample_failed.get_or_insert(StopReason::Budget);
             return None;
         }
-        let t = self.provider.tx(txid).await.ok()?;
-        self.samples.insert(txid.to_string(), t.clone());
-        Some(t)
+        match self.provider.tx(txid).await {
+            Ok(t) => {
+                self.samples.insert(txid.to_string(), t.clone());
+                Some(t)
+            }
+            Err(e) => {
+                self.sample_failed
+                    .get_or_insert(stop_reason(&e, "could not check this transaction's inputs"));
+                None
+            }
+        }
     }
 
     /// For a payout: sample the largest inputs' transactions. If every sampled one is a
-    /// coinbase (at least two, or all inputs), returns (coinbase count, sampled, block heights).
-    async fn mined_inputs(&mut self, tx: &UtxoTx) -> Option<(usize, usize, Vec<String>)> {
+    /// coinbase (at least two, or all inputs), returns (sampled count, block heights, share
+    /// of the input value the sampled inputs hold, in percent).
+    async fn mined_inputs(&mut self, tx: &UtxoTx) -> Option<(usize, Vec<String>, u64)> {
         let mut inputs: Vec<_> = tx.inputs.iter().filter(|i| i.prev_txid.is_some()).collect();
         inputs.sort_by_key(|i| std::cmp::Reverse(i.value));
         let mut prevs: Vec<String> = Vec::new();
@@ -585,7 +633,22 @@ impl<'a> Tracer<'a> {
                 blocks.push(b.height.to_string());
             }
         }
-        (sampled >= 2 || sampled == tx.inputs.len()).then_some((sampled, sampled, blocks))
+        let total: u128 = tx.inputs.iter().map(|i| i.value as u128).sum();
+        let covered: u128 = tx
+            .inputs
+            .iter()
+            .filter(|i| i.prev_txid.as_ref().is_some_and(|p| prevs.contains(p)))
+            .map(|i| i.value as u128)
+            .sum();
+        let pct = (covered * 100).checked_div(total).unwrap_or(0) as u64;
+        (sampled >= 2 || sampled == tx.inputs.len()).then_some((sampled, blocks, pct))
+    }
+
+    fn shape_of(&mut self, tx: &UtxoTx) -> TxShape {
+        self.shapes
+            .entry(tx.txid.clone())
+            .or_insert_with(|| classify(tx))
+            .clone()
     }
 
     fn budget_left(&self, txid: &str) -> bool {
@@ -816,6 +879,61 @@ impl<'a> Tracer<'a> {
     }
 
     /// Whether a label is strong enough, and of an endpoint category, to stop the trace.
+    /// A perpetrator's or a person's labelled address among the inputs: by common-input
+    /// ownership the transaction is that wallet's own (a sweep of victims' payments, say),
+    /// not a service.
+    fn perpetrator_input(&self, tx: &UtxoTx) -> Option<Label> {
+        tx.inputs
+            .iter()
+            .filter_map(|i| i.address.as_ref())
+            .filter_map(|a| self.labels.lookup(a))
+            .find(|l| {
+                (!l.category.is_endpoint() || sanctioned_individual(l))
+                    && l.claim.confidence() >= self.config.stop_confidence
+            })
+    }
+
+    /// Whether a transaction is a service, decided once for all its traced inputs. Exempt
+    /// when the trace starts there or an input is the start's own address; followed through
+    /// when an input is a labelled perpetrator's. `Err`: a sample lookup failed.
+    async fn verdict(
+        &mut self,
+        tx: &UtxoTx,
+        shape: &TxShape,
+        start: bool,
+    ) -> Result<(Option<Confidence>, Option<String>), StopReason> {
+        if let Some(v) = self.verdicts.get(&tx.txid) {
+            return Ok(v.clone());
+        }
+        let start = start
+            || tx.inputs.iter().any(|i| {
+                i.address
+                    .as_ref()
+                    .is_some_and(|a| self.start_addresses.contains(a))
+            });
+        self.sample_failed = None;
+        let mut v = at_start(start, self.service_shape(tx, shape).await, shape);
+        if let Some(stop) = self.sample_failed.take() {
+            return Err(stop);
+        }
+        if v.0.is_some()
+            && let Some(l) = self.perpetrator_input(tx)
+        {
+            v = (
+                None,
+                Some(format!(
+                    "{}: an input is {} ({}), so this is that wallet's own transaction, not a service; followed",
+                    shape.describe(),
+                    l.entity,
+                    l.category.as_str()
+                )),
+            );
+            self.saw_label(l);
+        }
+        self.verdicts.insert(tx.txid.clone(), v.clone());
+        Ok(v)
+    }
+
     /// Address lookups allowed in one trace: a few per transaction fetched.
     fn check_budget(&self) -> u32 {
         self.config
@@ -912,7 +1030,7 @@ impl<'a> Tracer<'a> {
             .filter_map(|i| i.address.as_ref())
             .chain(tx.outputs.iter().filter_map(|o| o.address.as_ref()))
             .filter_map(|a| self.labels.lookup(a))
-            .find(|l| l.category == EntityCategory::Mixer)
+            .find(|l| l.category == EntityCategory::Mixer && self.stops_at(l))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1138,8 +1256,10 @@ impl<'a> Tracer<'a> {
                 }
                 followed.insert(coin_key);
                 // Budget used up: no more requests for this coin unless where it went is
-                // already known; labels and earlier checks still apply.
-                if (self.txs.len() as u32) >= self.config.max_txs {
+                // already known; labels and earlier checks still apply. A coin at the hop
+                // limit is not followed either way: it is reported as that, not as budget.
+                if (self.txs.len() as u32) >= self.config.max_txs && coin.hop < self.config.max_hops
+                {
                     let known = self
                         .spends
                         .get(&coin.txid)
@@ -1237,6 +1357,23 @@ impl<'a> Tracer<'a> {
                         continue;
                     }
                 };
+                if spend.spent && spend.spending_txid.is_none() {
+                    // Spent, but the source did not say by what: not "at rest".
+                    self.unexplored(
+                        StopReason::Error(
+                            "the data source reports this coin spent without the spending transaction"
+                                .into(),
+                        ),
+                        coin.address.clone(),
+                        &coin.txid,
+                        Some(coin.vout),
+                        coin.amount,
+                        coin.time,
+                        coin.hop,
+                        &coin.path,
+                    );
+                    continue;
+                }
                 let Some(spending_txid) = spend.spending_txid.clone().filter(|_| spend.spent)
                 else {
                     // Unconfirmed: the transaction can still be replaced or dropped.
@@ -1327,7 +1464,7 @@ impl<'a> Tracer<'a> {
                     );
                     continue;
                 }
-                let shape = classify(&stx);
+                let shape = self.shape_of(&stx);
                 if let TxShape::CoinJoin(info) = &shape {
                     let mut evidence = info.evidence.clone();
                     let title = match self.name_mixer(&stx) {
@@ -1442,11 +1579,23 @@ impl<'a> Tracer<'a> {
                 }
                 // Not for the seed coin: the user chose to trace from there (a scammer's address
                 // that sweeps many victims' payments is not a service).
-                let (service, dormant_note) = at_start(
-                    self.exempt(&coin),
-                    self.service_shape(&stx, &shape).await,
-                    &shape,
-                );
+                let (service, dormant_note) =
+                    match self.verdict(&stx, &shape, self.exempt(&coin)).await {
+                        Ok(v) => v,
+                        Err(stop) => {
+                            self.unexplored(
+                                stop,
+                                coin.address.clone(),
+                                &coin.txid,
+                                Some(coin.vout),
+                                coin.amount,
+                                coin.time,
+                                coin.hop,
+                                &coin.path,
+                            );
+                            continue;
+                        }
+                    };
                 if let Some(conf) = service {
                     let what = match &shape {
                         TxShape::Consolidation {
@@ -1502,8 +1651,10 @@ impl<'a> Tracer<'a> {
                 // Ordinary transaction: allocate pro-rata to outputs. If any input is not traced
                 // funds, the outputs' traced amounts are pro-rata shares from here on.
                 let total_in = stx.total_in().max(1) as u128;
+                // Mixed here unless every input is a coin wholly of traced, never-mixed funds
+                // (an input reached only by a small or cut share is mostly other funds).
                 let mixes = stx.inputs.iter().any(|i| match &i.prev_txid {
-                    Some(t) => !best.contains_key(&format!("{t}:{}", i.prev_vout)),
+                    Some(t) => !self.pure.contains(&format!("{t}:{}", i.prev_vout)),
                     None => true,
                 });
                 // A Lightning channel close pays out balances that can include off-chain
@@ -1514,6 +1665,11 @@ impl<'a> Tracer<'a> {
                     .clone()
                     .or_else(|| (mixes || channel.is_some()).then(|| stx.txid.clone()));
                 self.mixed_in = mixed_at.clone();
+                if mixed_at.is_none() {
+                    for o in &stx.outputs {
+                        self.pure.insert(format!("{}:{}", stx.txid, o.index));
+                    }
+                }
                 let change = detect_change(&stx);
                 let peel = is_peel_step(&stx, change.as_ref());
                 if peel {
@@ -1547,8 +1703,12 @@ impl<'a> Tracer<'a> {
                 }
                 // A Whirlpool Tx0: the premix outputs go on into mixes (one mixer lead for
                 // all of them); the change and the coordinator fee are followed as usual.
+                // A weaker (Medium) Tx0 reading is followed instead: if the premix outputs
+                // do enter Whirlpool, the mix itself is recognised one hop later.
                 let tx0 = match &shape {
-                    TxShape::WhirlpoolTx0(info) => Some(info.clone()),
+                    TxShape::WhirlpoolTx0(info) if info.confidence == Confidence::High => {
+                        Some(info.clone())
+                    }
                     _ => None,
                 };
                 let mut premix = 0u64;
@@ -1823,7 +1983,7 @@ impl<'a> Tracer<'a> {
                     );
                     continue;
                 }
-                let shape = classify(&tx);
+                let shape = self.shape_of(&tx);
                 match &shape {
                     TxShape::Coinbase => {
                         let height = tx
@@ -1900,6 +2060,51 @@ impl<'a> Tracer<'a> {
                             });
                             let mut path = src.path.clone();
                             path.push(prev_txid.clone());
+                            // The participant's input may itself be an endpoint (an exchange
+                            // paying into the round): checked like any other input.
+                            if let Some(addr) = input.address.clone()
+                                && !self.start_addresses.contains(&addr)
+                            {
+                                self.via = Some(addr.clone());
+                                self.mixed_in = after.clone();
+                                let checked = if r.amount >= min_amount {
+                                    self.endpoint_for(&addr).await
+                                } else {
+                                    Ok(self.known_endpoint(&addr))
+                                };
+                                match checked {
+                                    Ok(Some((title, category, claim))) => {
+                                        self.add_lead(
+                                            LeadKind::Endpoint,
+                                            title,
+                                            Some(category),
+                                            Some(addr),
+                                            Some(prev_txid.clone()),
+                                            None,
+                                            r.amount,
+                                            time,
+                                            src.hop + 1,
+                                            claim,
+                                            &path,
+                                        );
+                                        continue;
+                                    }
+                                    Err(stop) => {
+                                        self.unexplored(
+                                            stop,
+                                            input.address.clone(),
+                                            &prev_txid,
+                                            Some(input.prev_vout),
+                                            r.amount,
+                                            time,
+                                            src.hop + 1,
+                                            &path,
+                                        );
+                                        continue;
+                                    }
+                                    Ok(None) => {}
+                                }
+                            }
                             push(
                                 &mut pending,
                                 &mut best,
@@ -1945,18 +2150,42 @@ impl<'a> Tracer<'a> {
                 // A service payout stops even at the start transaction (that is where the funds
                 // came from); a consolidation at the start does not: the user traces back from its
                 // output, and its inputs are where the funds came from.
-                let (service, dormant_note) = match self.service_shape(&tx, &shape).await {
-                (Some(_), note) if src.hop == 0 && matches!(shape, TxShape::Consolidation { .. }) => (
-                    None,
-                    note.or_else(|| {
-                        Some(format!(
-                            "{}: followed back through its inputs because the trace starts here",
-                            shape.describe()
-                        ))
-                    }),
-                ),
-                v => v,
-            };
+                self.sample_failed = None;
+                let verdict = self.service_shape(&tx, &shape).await;
+                if let Some(stop) = self.sample_failed.take() {
+                    self.unexplored_receivers(stop, &src);
+                    continue;
+                }
+                let at_start_consolidation =
+                    src.hop == 0 && matches!(shape, TxShape::Consolidation { .. });
+                // A perpetrator's labelled address among the inputs: their own wallet.
+                let perpetrator = if verdict.0.is_some() && !at_start_consolidation {
+                    self.perpetrator_input(&tx)
+                } else {
+                    None
+                };
+                let (service, dormant_note) = match (verdict, perpetrator) {
+                    ((Some(_), note), _) if at_start_consolidation => (
+                        None,
+                        note.or_else(|| {
+                            Some(format!(
+                                "{}: followed back through its inputs because the trace starts here",
+                                shape.describe()
+                            ))
+                        }),
+                    ),
+                    ((Some(_), _), Some(l)) => {
+                        let note = format!(
+                            "{}: an input is {} ({}), so this is that wallet's own transaction, not a service; followed back",
+                            shape.describe(),
+                            l.entity,
+                            l.category.as_str()
+                        );
+                        self.saw_label(l);
+                        (None, Some(note))
+                    }
+                    (v, _) => v,
+                };
                 if let Some(conf) = service {
                     // Funds left a service wallet (withdrawal batch or swept hot wallet). The
                     // whole transaction is the service's: drawn as the transaction, not as one
@@ -1970,15 +2199,25 @@ impl<'a> Tracer<'a> {
                         None
                     };
                     let (title, category, claim) = match (mined, self.name_service(&tx, false)) {
-                        (Some((n, sampled, blocks)), named) => {
+                        (Some((sampled, blocks, pct)), named) => {
                             let mut evidence = vec![
                                 shape.describe(),
                                 format!(
-                                    "{n} of {sampled} sampled inputs are newly mined coins (coinbase outputs of block{} {})",
+                                    "all {sampled} sampled inputs are newly mined coins (coinbase outputs of block{} {}); they hold {pct}% of the input value",
                                     if blocks.len() == 1 { "" } else { "s" },
                                     blocks.join(", ")
                                 ),
                             ];
+                            // Most of the value must be seen to be mined for High.
+                            let confidence = if pct >= MINED_HIGH_COVERAGE_PCT {
+                                Confidence::High
+                            } else {
+                                evidence.push(format!(
+                                    "the other {}% of the input value was not checked",
+                                    100 - pct
+                                ));
+                                Confidence::Medium
+                            };
                             let name = named.map(|x| {
                                 evidence.extend(x.evidence);
                                 label_title(&x.label)
@@ -1991,7 +2230,7 @@ impl<'a> Tracer<'a> {
                                 EntityCategory::MiningPool,
                                 Claim::Inference {
                                     heuristic: "service.mining_payout".into(),
-                                    confidence: Confidence::High,
+                                    confidence,
                                     evidence,
                                 },
                             )
@@ -2123,6 +2362,8 @@ impl<'a> Tracer<'a> {
                     self.via = input.address.clone();
                     // Small shares use only what is already known (no lookups for them).
                     let endpoint = match input.address.clone() {
+                        // The start's own address (change back to it) is never an endpoint.
+                        Some(addr) if self.start_addresses.contains(&addr) => None,
                         Some(addr) if share >= min_amount => match self.endpoint_for(&addr).await {
                             Ok(e) => e.map(|e| (addr, e)),
                             Err(stop) => {

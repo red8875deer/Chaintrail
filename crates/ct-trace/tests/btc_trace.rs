@@ -2,7 +2,7 @@
 //! Every test also checks conservation: leads + fees + dust = seed amount.
 
 use ct_core::{Claim, Confidence, EntityCategory, Label};
-use ct_trace::testing::{MemoryBitcoin, addr, coinbase, tx, txid};
+use ct_trace::testing::{MemoryBitcoin, addr, coinbase, tx, txid, with_funding};
 use ct_trace::{
     Direction, FlowRole, LeadKind, MemoryLabels, NoLabels, Seed, StopReason, TraceConfig,
     TraceReport, trace_bitcoin,
@@ -796,7 +796,7 @@ async fn deposit_consolidation_is_a_service_endpoint() {
         .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
         .collect();
     let sweep = tx(&txid(3), 102, &ins_ref, &[(&addr(250), 150 * BTC / 100)]);
-    let p = MemoryBitcoin::new([victim_payment(), t2, sweep]);
+    let p = MemoryBitcoin::new(with_funding([victim_payment(), t2, sweep]));
     let r = run(
         &p,
         Seed::Output {
@@ -1134,7 +1134,7 @@ fn sweep_graph() -> MemoryBitcoin {
         .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
         .collect();
     let sweep = tx(&txid(3), 102, &ins_ref, &[(&addr(250), 150 * BTC / 100)]);
-    MemoryBitcoin::new([victim_payment(), t2, sweep])
+    MemoryBitcoin::new(with_funding([victim_payment(), t2, sweep]))
 }
 
 #[tokio::test]
@@ -1999,7 +1999,7 @@ async fn backward_from_a_consolidation_follows_its_inputs() {
         .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
         .collect();
     let sweep = tx(&txid(3), 102, &ins_ref, &[(&addr(250), 59_000_000)]);
-    let p = MemoryBitcoin::new([sweep]);
+    let p = MemoryBitcoin::new(with_funding([sweep]));
     let r = run(
         &p,
         Seed::Output {
@@ -2017,4 +2017,206 @@ async fn backward_from_a_consolidation_follows_its_inputs() {
     // Not one "service" lead at the start: the 60 inputs are where the funds came from.
     assert!(r.leads.iter().all(|l| l.hops >= 1), "{:#?}", r.leads);
     assert_eq!(r.flows.iter().filter(|f| f.txid == txid(3)).count(), 60);
+}
+
+/// 60-input sweep of deposit address 9 (reached from the victim's payment), with the other
+/// 59 inputs from addresses 100.. (funding transactions included).
+fn sweep_of(labels_on_others: bool) -> (MemoryBitcoin, MemoryLabels) {
+    let p = sweep_graph();
+    let labels = if labels_on_others {
+        MemoryLabels::new((0..59u8).map(|i| {
+            label(
+                100 + i,
+                "Example Scammer",
+                EntityCategory::Scam,
+                Confidence::High,
+            )
+        }))
+    } else {
+        MemoryLabels::new([])
+    };
+    (p, labels)
+}
+
+#[tokio::test]
+async fn sweep_with_perpetrator_inputs_is_their_own_and_followed() {
+    // The co-spent inputs are the scammer's own addresses: one wallet gathering its coins,
+    // not a service sweeping deposits. The funds are followed on.
+    let (p, labels) = sweep_of(true);
+    let r = run_with_labels(
+        &p,
+        &labels,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    assert!(
+        r.leads
+            .iter()
+            .all(|l| l.category != Some(EntityCategory::UnknownService)),
+        "{:#?}",
+        r.leads
+    );
+    assert!(r.leads.iter().any(|l| l.address == Some(addr(250))));
+    assert!(!r.labels_seen.is_empty());
+}
+
+#[tokio::test]
+async fn failed_input_check_is_a_data_error_not_a_verdict() {
+    // One funding transaction of the sweep's inputs cannot be fetched: whether this is a
+    // service sweep cannot be decided, so the branch is a data error.
+    let t2 = tx(
+        &txid(2),
+        101,
+        &[(&txid(1), 0, &addr(2), BTC)],
+        &[(&addr(9), BTC - 1_000)],
+    );
+    let mut ins: Vec<(String, u32, ct_core::Address, u64)> =
+        vec![(txid(2), 0, addr(9), BTC - 1_000)];
+    for i in 0..59u8 {
+        ins.push((txid(1000 + i as u32), 0, addr(100 + i), 1_000_000));
+    }
+    let ins_ref: Vec<(&str, u32, &ct_core::Address, u64)> = ins
+        .iter()
+        .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
+        .collect();
+    let sweep = tx(&txid(3), 102, &ins_ref, &[(&addr(250), 150 * BTC / 100)]);
+    let all: Vec<_> = with_funding([victim_payment(), t2, sweep])
+        .into_iter()
+        .filter(|t| t.txid != txid(1000))
+        .collect();
+    let p = MemoryBitcoin::new(all);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    let l = &r.leads[0];
+    assert!(
+        matches!(&l.kind, LeadKind::Unexplored { stop: StopReason::Error(e) } if e.contains("could not check")),
+        "{l:#?}"
+    );
+}
+
+#[tokio::test]
+async fn labelled_endpoint_through_unconfirmed_route_says_so() {
+    let mut t2 = tx(
+        &txid(2),
+        101,
+        &[(&txid(1), 0, &addr(2), BTC)],
+        &[(&addr(3), BTC - 1_000)],
+    );
+    t2.block = None;
+    let p = MemoryBitcoin::new([victim_payment(), t2]);
+    let labels = MemoryLabels::new([label(
+        3,
+        "Example Exchange",
+        EntityCategory::Exchange,
+        Confidence::High,
+    )]);
+    let r = run_with_labels(
+        &p,
+        &labels,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::Endpoint);
+    assert_eq!(l.confidence, Confidence::Medium);
+    assert!(l.title.contains("unconfirmed"), "{}", l.title);
+}
+
+/// Backward from a payout of `mined` coinbase inputs (10 BTC each) and `other` ordinary
+/// inputs (1 BTC each).
+async fn payout_lead(mined: u32, other: u32) -> ct_trace::Lead {
+    let mut all = vec![];
+    let mut inputs = vec![];
+    for k in 0..mined {
+        all.push(coinbase(&txid(400 + k), 50 + k as u64, &addr(1), 10 * BTC));
+        inputs.push((txid(400 + k), 0u32, addr(1), 10 * BTC));
+    }
+    for k in 0..other {
+        let id = txid(450 + k);
+        all.push(tx(
+            &id,
+            60,
+            &[(&txid(4500 + k), 0, &addr(3), BTC + 1_000)],
+            &[(&addr(4), BTC)],
+        ));
+        inputs.push((id, 0, addr(4), BTC));
+    }
+    let ins_ref: Vec<(&str, u32, &ct_core::Address, u64)> = inputs
+        .iter()
+        .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
+        .collect();
+    let total: u64 = inputs.iter().map(|i| i.3).sum();
+    let outs: Vec<(ct_core::Address, u64)> = (0..120u32)
+        .map(|k| {
+            (
+                ct_core::Address::bitcoin_p2pkh([
+                    7,
+                    (k / 250) as u8,
+                    (k % 250) as u8,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    14,
+                    15,
+                    16,
+                    17,
+                ]),
+                total / 121,
+            )
+        })
+        .collect();
+    let outs_ref: Vec<(&ct_core::Address, u64)> = outs.iter().map(|(a, v)| (a, *v)).collect();
+    all.push(tx(&txid(499), 70, &ins_ref, &outs_ref));
+    let p = MemoryBitcoin::new(all);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(499),
+            vout: 0,
+        },
+        TraceConfig {
+            direction: Direction::Backward,
+            min_amount: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    r.leads
+        .into_iter()
+        .find(|l| l.category == Some(EntityCategory::MiningPool))
+        .expect("mining payout lead")
+}
+
+#[tokio::test]
+async fn mining_payout_is_high_only_when_most_value_is_seen_mined() {
+    // 5 × 10 BTC mined of 90 BTC: 55% checked.
+    assert_eq!(payout_lead(5, 40).await.confidence, Confidence::High);
+    // 5 × 10 BTC mined of 130 BTC: the sampled inputs hold 38%; the rest is unchecked.
+    let l = payout_lead(5, 80).await;
+    assert_eq!(l.confidence, Confidence::Medium, "{:#?}", l.claim);
 }

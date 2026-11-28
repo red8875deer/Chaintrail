@@ -86,6 +86,49 @@ pub fn coinbase(id: &str, height: u64, to: &Address, value: u64) -> UtxoTx {
     t
 }
 
+/// Adds a funding transaction (10 blocks earlier) for every input whose previous
+/// transaction is not in `txs`, so checks that look at inputs' history find one.
+pub fn with_funding(txs: impl IntoIterator<Item = UtxoTx>) -> Vec<UtxoTx> {
+    let mut txs: Vec<UtxoTx> = txs.into_iter().collect();
+    let known: std::collections::HashSet<String> = txs.iter().map(|t| t.txid.clone()).collect();
+    // prev txid -> (height, outputs by vout)
+    type Outputs = HashMap<u32, (Address, u64)>;
+    let mut missing: HashMap<String, (u64, Outputs)> = HashMap::new();
+    for t in &txs {
+        let height = t.block.as_ref().map_or(1_000, |b| b.height);
+        for i in &t.inputs {
+            let (Some(prev), Some(a)) = (&i.prev_txid, &i.address) else {
+                continue;
+            };
+            if known.contains(prev) {
+                continue;
+            }
+            let e = missing
+                .entry(prev.clone())
+                .or_insert((height, HashMap::new()));
+            e.0 = e.0.min(height);
+            e.1.insert(i.prev_vout, (a.clone(), i.value));
+        }
+    }
+    let filler = addr(255);
+    for (prev, (height, outs)) in missing {
+        let last = outs.keys().max().copied().unwrap_or(0);
+        let outputs: Vec<(Address, u64)> = (0..=last)
+            .map(|v| outs.get(&v).cloned().unwrap_or((filler.clone(), 1_000)))
+            .collect();
+        let total: u64 = outputs.iter().map(|o| o.1).sum();
+        let source = format!("f{}", &prev[1..]);
+        let out_ref: Vec<(&Address, u64)> = outputs.iter().map(|(a, v)| (a, *v)).collect();
+        txs.push(tx(
+            &prev,
+            height.saturating_sub(10).max(1),
+            &[(&source, 0, &addr(254), total + 1_000)],
+            &out_ref,
+        ));
+    }
+    txs
+}
+
 /// Serves transactions from memory. Spends are derived from the transactions added, so a
 /// graph is built just by adding its transactions.
 #[derive(Default)]

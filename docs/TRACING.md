@@ -83,10 +83,17 @@ confidence and the evidence.
   their coin (`small_branches`), so they can be traced on their own.
 - Funds at rest in an **unconfirmed** transaction are an inference (Medium), not a fact: the
   transaction can still be replaced or dropped. Any lead whose route passes through an
-  unconfirmed transaction is at most Medium and says so.
+  unconfirmed transaction is at most Medium and says so (in its evidence, or for a label in
+  its title: "reached through an unconfirmed transaction").
 - **Data errors are never silent.** An address check that fails, a transaction whose
-  outputs exceed its inputs, or any other bad answer stops that branch as "not followed:
-  data error" with the reason; the report counts failed address checks.
+  outputs exceed its inputs, a coin reported spent without its spending transaction, or
+  any other bad answer stops that branch as "not followed: data error" with the reason; the
+  report counts failed address checks. A check made to decide a transaction's shape (the
+  age or origin of its inputs) that fails also stops the branch as a data error: the
+  verdict would otherwise rest on missing data.
+- **One verdict per transaction.** Whether a transaction is a service (sweep, payout) is
+  decided once, so every traced input of a sweep gets the same answer. If any input comes
+  from the start address, the start-address rules below apply to all of them.
 - **Limits limit requests too.** Once the transaction budget is used up, no more lookups
   are made: a coin is followed only if where it went is already known, else only labels and
   earlier checks apply and it is "not followed: budget". Address checks have their own
@@ -113,6 +120,9 @@ confidence and the evidence.
 - An address labelled as a perpetrator or an individual is **followed through** whatever its
   activity: the busy-wallet check is not applied to it (the 2020 Twitter-hack scam address
   collected hundreds of victim payments and later dust, so it looks "busy").
+- A consolidation or payout whose **inputs include such an address** (a perpetrator label
+  or a sanctioned individual, at the stop level or above) is that wallet's own
+  transaction, not a service's: it is followed, and the edge says which label decided it.
 - A service detected by **transaction shape** (deposit consolidation, batch payout) is
   **named** from labels on addresses of the same wallet: any labelled input of the
   transaction (common-input ownership), or, for consolidations, the address that received
@@ -168,23 +178,30 @@ is a likelihood, not a fact; funding outputs are only recognised when they are s
 
 **Mining pool payouts.** Traced back, a batch payout whose sampled inputs (up to five, the
 largest) are all newly mined coins (coinbase outputs) is a mining pool paying its miners:
-the lead is "Likely mining pool payout: newly mined coins" (High) with the blocks as
-evidence, not an unnamed service.
+the lead is "Likely mining pool payout: newly mined coins" with the blocks as evidence, not
+an unnamed service. It is High only if the sampled inputs hold at least 50% of the input
+value (`MINED_HIGH_COVERAGE_PCT`); otherwise Medium, and the evidence gives the share
+checked.
 
 **Change in a CoinJoin.** In rounds with a single equal amount *e* (JoinMarket style), a
 participant's change is identified by arithmetic: for an input of value *v*, exactly one
 output of value *v − e* give or take the fees (at most 1% of *e*, or 10,000 sats) that no
 other input also matches. Forward, that part of the traced coin is followed as change and only
 the rest is the mixer lead; backward, a traced change output is traced back through its own
-input. Amounts after that are inferences (Medium), since identifying the change is. Rounds
+input, whose address is checked like any other input's (an exchange paying into the round
+is an endpoint). Amounts after that are inferences (Medium), since identifying the change is. Rounds
 with several mixing levels (Wasabi 1.x) are not matched.
 
-A **Whirlpool Tx0** (one wallet preparing coins: ≥ 2 equal "premix" outputs at a pool
-amount — 0.001, 0.01, 0.05 or 0.5 BTC — plus at most 5% for fees, an OP_RETURN, and at most
-3 other outputs for the coordinator fee and change) is not a CoinJoin and not a batch
-payout. Forward, its premix outputs become one mixer lead "Likely entering Whirlpool"
-(High); its change and fee outputs are followed as usual. Backward it is an ordinary
-transaction (one owner).
+A **Whirlpool Tx0** (one wallet preparing coins: ≥ 2 equal "premix" outputs above a pool
+amount — 0.001, 0.01, 0.05 or 0.5 BTC — by at most 5% for fees, never exactly the pool
+amount, an OP_RETURN, and at most 3 other outputs for the coordinator fee and change) is not
+a CoinJoin and not a batch payout. It is High only when an output equals the coordinator's
+fee for the pool (5% of the pool, or half that with a discount code) and it was confirmed
+before 24 April 2024, when the Samourai coordinator was shut down; otherwise Medium.
+Forward, a High Tx0's premix outputs become one mixer lead "Likely entering Whirlpool"; its
+change and fee outputs are followed as usual. A Medium one is followed like any
+transaction: if its outputs do enter Whirlpool, the mix is recognised one hop later.
+Backward it is an ordinary transaction (one owner).
 
 In every kind, the equal outputs must go to separate addresses (at least 90% distinct):
 equal outputs paid to one address are one owner splitting or consolidating funds (seen in
@@ -274,8 +291,9 @@ A path's confidence is the **lowest** confidence of any hop on it.
 
 **Amounts after mixing are allocations, not facts.** A lead's amount is an on-chain fact
 only if the traced funds were never mixed with other funds on the way (forward: every input
-of each transaction was traced funds; backward: every output with value was traced; fees
-are not other funds). A trace continued with only part of an output starts as an
+of each transaction was a coin wholly made of traced funds that were never mixed — a coin
+only partly traced, or a share after mixing, counts as other funds; backward: every output
+with value was traced; fees are not other funds). A trace continued with only part of an output starts as an
 allocation. After mixing, amounts are pro-rata shares: the lead records the transaction where the
 funds were first mixed (`mixed_in`), shows "pro-rata share", and a lead that would be a
 fact (funds at rest, not followed) becomes an inference about the amount (Medium) whose

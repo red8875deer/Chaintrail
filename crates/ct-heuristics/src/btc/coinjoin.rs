@@ -319,6 +319,12 @@ pub struct Tx0Info {
 const TX0_MAX_PREMIX_OVER_POOL_PCT: u64 = 5;
 /// Outputs besides premix and OP_RETURN (coordinator fee, change).
 const TX0_MAX_OTHER_OUTPUTS: usize = 3;
+/// The Samourai coordinator's fee: 5% of the pool amount (half with a discount code).
+/// Without an output of that value the Tx0 reading is Medium.
+const TX0_FEE_DIVISORS: [u64; 2] = [20, 40];
+/// 24 April 2024, when the Samourai coordinator was shut down: a Tx0-like transaction
+/// after that is Medium (another coordinator, or not a Tx0 at all).
+const TX0_COORDINATOR_END: u64 = 1_713_916_800;
 
 pub fn detect_whirlpool_tx0(tx: &UtxoTx) -> Option<Tx0Info> {
     if tx.is_coinbase() || tx.inputs.is_empty() {
@@ -344,8 +350,9 @@ pub fn detect_whirlpool_tx0(tx: &UtxoTx) -> Option<Tx0Info> {
     if premix_count < 2 || outputs.len() - premix_count > TX0_MAX_OTHER_OUTPUTS {
         return None;
     }
+    // A premix output is the pool amount plus a mining-fee allowance: never exactly it.
     let pool = WHIRLPOOL_POOLS.into_iter().find(|p| {
-        premix_value >= *p && premix_value <= p + p * TX0_MAX_PREMIX_OVER_POOL_PCT / 100
+        premix_value > *p && premix_value <= p + p * TX0_MAX_PREMIX_OVER_POOL_PCT / 100
     })?;
     let distinct = outputs
         .iter()
@@ -356,21 +363,47 @@ pub fn detect_whirlpool_tx0(tx: &UtxoTx) -> Option<Tx0Info> {
     if distinct != premix_count {
         return None;
     }
+    let mut evidence = vec![
+        format!(
+            "{premix_count} outputs of exactly {premix_value} sats: premix for the {} BTC Whirlpool pool",
+            ct_core::Amount::new(pool as u128, 8)
+        ),
+        format!(
+            "an OP_RETURN and {} other output(s) (coordinator fee, change), as in a Whirlpool Tx0",
+            outputs.len() - premix_count
+        ),
+    ];
+    let fee = outputs
+        .iter()
+        .find(|o| TX0_FEE_DIVISORS.iter().any(|d| o.value == pool / d));
+    let mut confidence = Confidence::High;
+    match fee {
+        Some(o) => evidence.push(format!(
+            "output {} ({} sats) matches the coordinator fee for this pool",
+            o.index, o.value
+        )),
+        None => {
+            confidence = Confidence::Medium;
+            evidence.push("no output matches the coordinator's fee for this pool".into());
+        }
+    }
+    if tx
+        .block
+        .as_ref()
+        .is_none_or(|b| b.time >= TX0_COORDINATOR_END)
+    {
+        confidence = Confidence::Medium;
+        evidence.push(
+            "not confirmed before 24 April 2024, when the Samourai coordinator was shut down"
+                .into(),
+        );
+    }
     Some(Tx0Info {
         pool,
         premix_value,
         premix_count,
-        confidence: Confidence::High,
-        evidence: vec![
-            format!(
-                "{premix_count} outputs of exactly {premix_value} sats: premix for the {} BTC Whirlpool pool",
-                ct_core::Amount::new(pool as u128, 8)
-            ),
-            format!(
-                "an OP_RETURN and {} other output(s) (coordinator fee, change), as in a Whirlpool Tx0",
-                outputs.len() - premix_count
-            ),
-        ],
+        confidence,
+        evidence,
     })
 }
 
@@ -475,6 +508,7 @@ mod tests {
         assert_eq!(info.pool, 5_000_000);
         assert_eq!(info.premix_value, 5_010_000);
         assert_eq!(info.premix_count, 244);
+        assert_eq!(info.confidence, Confidence::High, "{:?}", info.evidence);
         // One input: not a CoinJoin.
         assert!(detect_coinjoin(&tx).is_none());
         for name in [
@@ -489,6 +523,33 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn tx0_needs_premix_above_the_pool_and_a_coordinator_fee() {
+        let real = fixtures::tx("whirlpool_tx0_244premix");
+        // Without the coordinator fee output: Medium.
+        let mut no_fee = real.clone();
+        no_fee
+            .outputs
+            .retain(|o| o.value != 5_000_000 / 20 && o.value != 5_000_000 / 40);
+        let info = detect_whirlpool_tx0(&no_fee).unwrap();
+        assert_eq!(info.confidence, Confidence::Medium);
+        // After the coordinator was shut down: Medium.
+        let mut late = real.clone();
+        late.block.as_mut().unwrap().time = TX0_COORDINATOR_END + 1;
+        assert_eq!(
+            detect_whirlpool_tx0(&late).unwrap().confidence,
+            Confidence::Medium
+        );
+        // Outputs of exactly a pool amount (two people paid 0.05 BTC): not premix.
+        let mut exact = real;
+        for o in &mut exact.outputs {
+            if o.value == 5_010_000 {
+                o.value = 5_000_000;
+            }
+        }
+        assert!(detect_whirlpool_tx0(&exact).is_none());
     }
 
     #[test]

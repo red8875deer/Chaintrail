@@ -157,7 +157,8 @@ impl BitcoinProvider for FallbackBitcoin {
     }
 }
 
-/// A provider that fails every request with [`ProviderError::Cancelled`] once `stop` is set:
+/// A provider that ends every request with [`ProviderError::Cancelled`] once `stop` is set,
+/// including requests already in flight (their retries and fallbacks are dropped at once):
 /// how a running trace is stopped (it then reports what it found so far).
 pub struct Stoppable<'a> {
     inner: &'a dyn BitcoinProvider,
@@ -169,11 +170,27 @@ impl<'a> Stoppable<'a> {
         Stoppable { inner, stop }
     }
 
-    fn check(&self) -> Result<()> {
-        if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
-            Err(ProviderError::Cancelled)
-        } else {
-            Ok(())
+    fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Run `call` until it finishes or `stop` is set (checked every 50 ms), whichever is
+    /// first. Any error once stopped is reported as `Cancelled`, not as a data error.
+    async fn guard<T>(&self, call: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        if self.stopped() {
+            return Err(ProviderError::Cancelled);
+        }
+        let watch = async {
+            while !self.stopped() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::select! {
+            r = call => match r {
+                Err(_) if self.stopped() => Err(ProviderError::Cancelled),
+                r => r,
+            },
+            () = watch => Err(ProviderError::Cancelled),
         }
     }
 }
@@ -185,18 +202,15 @@ impl BitcoinProvider for Stoppable<'_> {
     }
 
     async fn tip_height(&self) -> Result<u64> {
-        self.check()?;
-        self.inner.tip_height().await
+        self.guard(self.inner.tip_height()).await
     }
 
     async fn address_summary(&self, address: &Address) -> Result<AddressSummary> {
-        self.check()?;
-        self.inner.address_summary(address).await
+        self.guard(self.inner.address_summary(address)).await
     }
 
     async fn address_activity(&self, address: &Address) -> Result<AddressSummary> {
-        self.check()?;
-        self.inner.address_activity(address).await
+        self.guard(self.inner.address_activity(address)).await
     }
 
     async fn address_txs(
@@ -204,18 +218,16 @@ impl BitcoinProvider for Stoppable<'_> {
         address: &Address,
         after_txid: Option<&str>,
     ) -> Result<Vec<UtxoTx>> {
-        self.check()?;
-        self.inner.address_txs(address, after_txid).await
+        self.guard(self.inner.address_txs(address, after_txid))
+            .await
     }
 
     async fn tx(&self, txid: &str) -> Result<UtxoTx> {
-        self.check()?;
-        self.inner.tx(txid).await
+        self.guard(self.inner.tx(txid)).await
     }
 
     async fn outspends(&self, txid: &str) -> Result<Vec<OutputSpend>> {
-        self.check()?;
-        self.inner.outspends(txid).await
+        self.guard(self.inner.outspends(txid)).await
     }
 }
 
@@ -229,5 +241,52 @@ mod tests {
         assert_eq!(normalize_txid(t).unwrap(), t.to_ascii_lowercase());
         assert!(normalize_txid("abc").is_err());
         assert!(normalize_txid(&"g".repeat(64)).is_err());
+    }
+
+    /// A data source that never answers in time.
+    struct Hanging;
+
+    #[async_trait]
+    impl BitcoinProvider for Hanging {
+        fn name(&self) -> &str {
+            "hanging"
+        }
+        async fn tip_height(&self) -> Result<u64> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Ok(0)
+        }
+        async fn address_summary(&self, _: &Address) -> Result<AddressSummary> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Err(ProviderError::NotFound("x".into()))
+        }
+        async fn address_txs(&self, _: &Address, _: Option<&str>) -> Result<Vec<UtxoTx>> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Ok(Vec::new())
+        }
+        async fn tx(&self, _: &str) -> Result<UtxoTx> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Err(ProviderError::NotFound("x".into()))
+        }
+        async fn outspends(&self, _: &str) -> Result<Vec<OutputSpend>> {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_request_in_flight() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let p = Stoppable::new(&Hanging, &stop);
+        let start = std::time::Instant::now();
+        let (r, ()) = tokio::join!(p.tx("a"), async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(matches!(r, Err(ProviderError::Cancelled)), "{r:?}");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
     }
 }

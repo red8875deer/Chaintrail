@@ -146,6 +146,13 @@ fn outspends_final(spends: &[OutputSpend], tx: Option<&UtxoTx>) -> bool {
             .all(|(s, out)| spent_and_confirmed(s) || (!s.spent && !out.script_type.is_spendable()))
 }
 
+/// A cached tx from before witness scripts were stored: it has a P2WSH input without one.
+fn missing_witness(tx: &UtxoTx) -> bool {
+    tx.inputs
+        .iter()
+        .any(|i| i.script_type == Some(ct_core::ScriptType::P2wsh) && i.witness_script.is_none())
+}
+
 /// The cache key and value for a fetched tx, if it may be cached (confirmed, valid txid).
 fn cacheable(tx: &UtxoTx) -> Option<(String, UtxoTx)> {
     tx.block.as_ref()?;
@@ -261,7 +268,14 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
     async fn tx(&self, txid: &str) -> Result<UtxoTx> {
         let txid = normalize_txid(txid)?;
         let k = txid.clone();
-        if let Some(tx) = self.lookup("tx", move |store| store.get_tx(&k)).await {
+        // Rows saved before witness scripts were kept lack them: such a row with a P2WSH
+        // input is fetched again (Lightning channel closes are recognised from them).
+        if let Some(tx) = self
+            .lookup("tx", move |store| {
+                Ok(store.get_tx(&k)?.filter(|t| !missing_witness(t)))
+            })
+            .await
+        {
             return Ok(tx);
         }
 

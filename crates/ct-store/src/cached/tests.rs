@@ -553,3 +553,29 @@ async fn cache_persists_across_open() {
     assert_eq!(count(&c.inner.calls.outspends), 0);
     assert_eq!(c.stats(), stats(2, 0));
 }
+
+#[tokio::test]
+async fn rows_saved_without_witness_scripts_are_fetched_again() {
+    // A cached row from before witness scripts were stored: its P2WSH input has none.
+    let mut new = tx(1, true, &[ScriptType::P2wpkh]);
+    new.inputs.push(ct_core::TxInput {
+        prev_txid: Some(txid(9)),
+        prev_vout: 0,
+        address: Some(addr()),
+        value: 20_000,
+        script_type: Some(ScriptType::P2wsh),
+        is_coinbase: false,
+        sequence: u32::MAX,
+        witness_script: Some("5221".into()),
+    });
+    let mut old = new.clone();
+    old.inputs[0].witness_script = None;
+    let c = cached(Fake::default().with_tx(&new), LONG);
+    c.store.put_tx(&txid(1), &old).unwrap();
+
+    assert_eq!(c.tx(&txid(1)).await.unwrap(), new);
+    assert_eq!(count(&c.inner.calls.tx), 1);
+    // Saved again with the script: the next call is served from the cache.
+    assert_eq!(c.tx(&txid(1)).await.unwrap(), new);
+    assert_eq!(count(&c.inner.calls.tx), 1);
+}
