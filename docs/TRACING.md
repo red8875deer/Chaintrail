@@ -308,7 +308,9 @@ Implemented (`ct_heuristics::account::deposit_pattern`): every payment the addre
 the asset went to one wallet and left at most 1% of the payment behind
 (`SWEEP_LEFTOVER_PER_MILLE`); it received from at least one other address; and the common
 destination is labelled (exchange, …) or busy. Medium; High with 3+ sweeps from 2+
-senders. The lead is at the deposit address, named from the destination's label when it
+senders, or when a token deposit address got its first native coin (to pay the sweep's fee)
+from the collecting wallet itself (gas funding, §4.2; the funder is listed as evidence
+either way). The lead is at the deposit address, named from the destination's label when it
 has one ("Likely Exchange X: deposit address").
 
 ### 4.2 Other links

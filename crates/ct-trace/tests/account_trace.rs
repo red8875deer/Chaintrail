@@ -279,6 +279,50 @@ async fn deposit_address_sweeping_to_a_busy_wallet_is_a_service() {
 }
 
 #[tokio::test]
+async fn gas_funding_by_the_collecting_wallet_strengthens_a_deposit() {
+    // The hot wallet 4 sends deposit address 3 a little ETH for fees before the sweep.
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(
+            5,
+            100,
+            1,
+            &eth(4),
+            0,
+            &[(eth(4), eth(3), ether(), ETH / 1_000)],
+        ),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_000)],
+        ),
+        atx(
+            3,
+            102,
+            0,
+            &eth(3),
+            21_000,
+            &[(eth(3), eth(4), tok(), 100_000_000)],
+        ),
+    ])
+    .with_activity(&eth(4), 50_000, 80_000);
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    let l = &r.leads[0];
+    assert_eq!(l.title, "Likely service: deposit address");
+    assert_eq!(l.confidence, Confidence::High);
+    let Claim::Inference { evidence, .. } = &l.claim else {
+        panic!("{l:?}")
+    };
+    assert!(
+        evidence.iter().any(|e| e.contains("(for fees) came from")),
+        "{evidence:?}"
+    );
+}
+
+#[tokio::test]
 async fn contracts_and_busy_wallets_end_the_trace() {
     let p = MemoryAccount::new([
         victim_pays(),

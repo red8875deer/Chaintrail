@@ -788,7 +788,25 @@ impl<'a> AccountTracer<'a> {
                 HKind::Fee => None,
             })
             .collect();
-        let p = deposit_pattern(&moves, |d| *d == dest && busy)?;
+        let mut p = deposit_pattern(&moves, |d| *d == dest && busy)?;
+        // Gas funding: a token deposit address gets its first native coin (to pay the sweep's
+        // fee) from the service; from the collecting wallet itself, the link is strong.
+        if key.1.is_some()
+            && let Some(funder) = self.first_native_funder(&key.0).await
+        {
+            if funder == dest {
+                p.evidence.push(format!(
+                    "its first {} (for fees) came from {dest} too",
+                    self.native_symbol()
+                ));
+                p.confidence = Confidence::High;
+            } else {
+                p.evidence.push(format!(
+                    "its first {} (for fees) came from {funder}",
+                    self.native_symbol()
+                ));
+            }
+        }
         let mut evidence = p.evidence.clone();
         let (title, category, confidence) = match label.filter(|_| labelled) {
             Some(l) => {
@@ -814,6 +832,21 @@ impl<'a> AccountTracer<'a> {
                 evidence,
             },
         })
+    }
+
+    fn native_symbol(&self) -> &'static str {
+        self.provider.chain().native_symbol()
+    }
+
+    /// Who first sent the address native coin (one page of its native history).
+    async fn first_native_funder(&mut self, address: &Address) -> Option<Address> {
+        self.stats.requests += 1;
+        let page = self.provider.history(address, None, None).await.ok()?;
+        page.transfers
+            .into_iter()
+            .filter(|t| &t.to == address && &t.from != address && t.amount.raw > 0)
+            .min_by_key(|t| t.position())
+            .map(|t| t.from)
     }
 
     async fn replay_forward(&mut self, key: &Key) {
