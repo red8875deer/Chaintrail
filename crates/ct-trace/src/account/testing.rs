@@ -274,3 +274,195 @@ impl AccountProvider for MemoryAccount {
             .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
     }
 }
+
+/// Everything an account trace fetched, so it can be replayed offline (golden tests, bug
+/// reports).
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AccountRecording {
+    pub chain: Option<Chain>,
+    pub txs: std::collections::BTreeMap<String, AccountTx>,
+    /// Keyed by address string.
+    pub accounts: std::collections::BTreeMap<String, AccountSummary>,
+    /// Keyed by `address|token|cursor` (empty token: native; empty cursor: first page).
+    pub history: std::collections::BTreeMap<String, HistoryPage>,
+}
+
+fn history_key(address: &Address, token: Option<&Address>, cursor: Option<&str>) -> String {
+    format!(
+        "{}|{}|{}",
+        address,
+        token.map(ToString::to_string).unwrap_or_default(),
+        cursor.unwrap_or_default()
+    )
+}
+
+/// Wraps an account source and records every successful answer.
+pub struct AccountRecorder<'a> {
+    inner: &'a dyn AccountProvider,
+    recording: Mutex<AccountRecording>,
+}
+
+impl<'a> AccountRecorder<'a> {
+    pub fn new(inner: &'a dyn AccountProvider) -> Self {
+        AccountRecorder {
+            inner,
+            recording: Mutex::new(AccountRecording {
+                chain: Some(inner.chain()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    pub fn into_recording(self) -> AccountRecording {
+        self.recording.into_inner().unwrap()
+    }
+}
+
+#[async_trait]
+impl AccountProvider for AccountRecorder<'_> {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn chain(&self) -> Chain {
+        self.inner.chain()
+    }
+
+    async fn tip_height(&self) -> Result<u64, ProviderError> {
+        self.inner.tip_height().await
+    }
+
+    async fn account(&self, address: &Address) -> Result<AccountSummary, ProviderError> {
+        let s = self.inner.account(address).await?;
+        self.recording
+            .lock()
+            .unwrap()
+            .accounts
+            .insert(address.to_string(), s.clone());
+        Ok(s)
+    }
+
+    async fn history(
+        &self,
+        address: &Address,
+        token: Option<&Address>,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        let page = self.inner.history(address, token, cursor).await?;
+        self.recording
+            .lock()
+            .unwrap()
+            .history
+            .insert(history_key(address, token, cursor), page.clone());
+        Ok(page)
+    }
+
+    async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
+        let t = self.inner.tx(hash).await?;
+        self.recording
+            .lock()
+            .unwrap()
+            .txs
+            .insert(hash.to_string(), t.clone());
+        Ok(t)
+    }
+}
+
+/// Serves exactly what an [`AccountRecording`] holds; anything else is "not found".
+pub struct AccountReplay {
+    recording: AccountRecording,
+}
+
+impl AccountReplay {
+    pub fn new(recording: AccountRecording) -> Self {
+        AccountReplay { recording }
+    }
+}
+
+#[async_trait]
+impl AccountProvider for AccountReplay {
+    fn name(&self) -> &str {
+        "replay"
+    }
+
+    fn chain(&self) -> Chain {
+        self.recording.chain.unwrap_or(Chain::Ethereum)
+    }
+
+    async fn tip_height(&self) -> Result<u64, ProviderError> {
+        Ok(self
+            .recording
+            .txs
+            .values()
+            .filter_map(|t| t.block.as_ref().map(|b| b.height))
+            .max()
+            .unwrap_or(0))
+    }
+
+    async fn account(&self, address: &Address) -> Result<AccountSummary, ProviderError> {
+        self.recording
+            .accounts
+            .get(address.as_str())
+            .cloned()
+            .ok_or_else(|| ProviderError::NotFound(address.to_string()))
+    }
+
+    async fn history(
+        &self,
+        address: &Address,
+        token: Option<&Address>,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        self.recording
+            .history
+            .get(&history_key(address, token, cursor))
+            .cloned()
+            .ok_or_else(|| ProviderError::NotFound(format!("history of {address}")))
+    }
+
+    async fn tx(&self, hash: &str) -> Result<AccountTx, ProviderError> {
+        self.recording
+            .txs
+            .get(hash)
+            .cloned()
+            .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::{AccountSeed, AccountTraceConfig, trace_account};
+    use crate::labels::NoLabels;
+
+    #[tokio::test]
+    async fn a_recorded_trace_replays_the_same() {
+        let tok = token(500);
+        let p = MemoryAccount::new([
+            atx(1, 100, 0, &eth(1), 0, &[(eth(1), eth(2), tok.clone(), 100)]),
+            atx(2, 101, 0, &eth(2), 0, &[(eth(2), eth(3), tok.clone(), 70)]),
+        ]);
+        let seed = AccountSeed {
+            tx_hash: hash(1),
+            to: eth(2),
+            token: Some(eth(500)),
+        };
+        let config = AccountTraceConfig {
+            min_amount: Some(1),
+            ..Default::default()
+        };
+        let rec = AccountRecorder::new(&p);
+        let a = trace_account(&rec, &NoLabels, seed.clone(), config.clone(), &mut |_| {})
+            .await
+            .unwrap();
+        let json = serde_json::to_string(&rec.into_recording()).unwrap();
+        let replay = AccountReplay::new(serde_json::from_str(&json).unwrap());
+        let b = trace_account(&replay, &NoLabels, seed, config, &mut |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&a.leads).unwrap(),
+            serde_json::to_string(&b.leads).unwrap()
+        );
+    }
+}
