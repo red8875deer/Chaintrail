@@ -5,6 +5,7 @@
 //! mixers, unspent funds, newly mined coins, or configured limits. The result is a list of
 //! leads plus the flows behind them.
 
+pub mod account;
 pub mod btc;
 pub mod graph;
 pub mod labels;

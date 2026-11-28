@@ -269,12 +269,47 @@ off, which are where the funds are cashed out. The report counts these fetches
 
 ## 4. Ethereum and Tron (account) heuristics
 
+How account traces work is decided in ADR-0012; in short (implemented in
+`crates/ct-trace/src/account`):
+
+- **Timeline replay.** For every address and asset the trace reaches, the address's history
+  of that asset is read oldest first (with the fees it paid, for the native coin) and
+  replayed with the traced inflows marked. Each outgoing transfer and fee is split into a
+  traced and an untraced part under the trace's allocation rule (§5). When more traced
+  funds reach an address already replayed, it is replayed again and only the increase on
+  each outflow is followed.
+- **Facts and allocations.** An amount moved from an address that held only traced funds of
+  that asset is an on-chain fact; once it also held other funds (or the history needed a
+  credit it does not show, such as staking withdrawals), amounts are allocations (Medium)
+  and the lead says where the mixing happened.
+- **Endpoints.** Labels that stop (§2); contracts (funds sent to a contract are pooled:
+  "Sent to a contract", named from labels or the verified contract name); busy addresses
+  (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
+  history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
+  and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
+  its "black hole" address) end as "Newly issued", and credits the history does not show as
+  "Credited without a transfer".
+- **Swaps** (§4.3) continue in the asset received.
+- **Accounting.** Every lead says how much of the seed amount it stands for
+  (`seed_equivalent`, equal to its amount unless swapped): leads + fees + small branches
+  = the traced amount, except under Poison. A tiny replay correction that cannot be taken
+  back is counted in `over_allocated`.
+- **Limits.** Max hops (transfers from the seed), max addresses (histories read) and the
+  history limit per address (default 2,000 movements).
+
 ### 4.1 Deposit-address detection
 Exchanges give each customer a deposit address that forwards (sweeps) everything to a
 hot wallet shortly after receiving it. An address that receives from outside and forwards
 its full balance to the same high-volume wallet is a deposit address; the destination
 is the exchange's hot wallet.
 Reference: Victor, *Address Clustering Heuristics for Ethereum*, FC 2020.
+
+Implemented (`ct_heuristics::account::deposit_pattern`): every payment the address made in
+the asset went to one wallet and left at most 1% of the payment behind
+(`SWEEP_LEFTOVER_PER_MILLE`); it received from at least one other address; and the common
+destination is labelled (exchange, …) or busy. Medium; High with 3+ sweeps from 2+
+senders. The lead is at the deposit address, named from the destination's label when it
+has one ("Likely Exchange X: deposit address").
 
 ### 4.2 Other links
 - Gas funding: the address that paid a fresh wallet's first gas fee.
@@ -284,6 +319,14 @@ Reference: Victor, *Address Clustering Heuristics for Ethereum*, FC 2020.
 ### 4.3 Value through DeFi
 Swaps on DEXs are decoded so the trace continues in the output token instead of stopping
 at the router contract.
+
+Implemented: when traced funds leave an address to a contract and the same transaction
+pays that address another asset, the trace continues at the address in the received asset:
+the traced share of what was sent, applied to what came back (an allocation, Medium). The
+graph shows the swap through the contract; the edge names it from labels or the verified
+contract name. Backward, funds that came out of a swap are traced back through what the
+recipient gave in the same transaction. Swaps that pay a different address (swap and send)
+end at the contract.
 
 ## 5. Allocation in mixed wallets
 
@@ -298,7 +341,9 @@ carry the traced funds? Selectable rules:
 | **Poison** | Every outgoing payment counts as fully tainted (upper bound) |
 | **LIBR** | Lowest intermediate balance rule |
 
-The default for automatic tracing is **pro-rata** (no single payment is overstated).
+The default for automatic tracing is **pro-rata** (no single payment is overstated). On
+Bitcoin every rule but pro-rata is planned; on Ethereum and Tron all five are implemented
+(`ct_trace::account::allocate`, exact `u128` arithmetic with 256-bit intermediate products).
 Shares are rounded down to the satoshi (within one split, the remainder goes to the largest
 output); what rounding loses is counted as fees, so amounts can be a few satoshis below a
 coin's value when several traced coins meet in one transaction.

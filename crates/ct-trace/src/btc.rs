@@ -504,7 +504,7 @@ fn stop_reason(e: &ProviderError, what: &str) -> StopReason {
 /// perpetrator's own wallet, followed through like other perpetrators' wallets (and listed
 /// as a labelled address passed through), not an endpoint. Sanctioned entities (exchanges,
 /// mixers, markets) still stop the trace.
-fn sanctioned_individual(label: &Label) -> bool {
+pub(crate) fn sanctioned_individual(label: &Label) -> bool {
     label.category == EntityCategory::Sanctioned
         && label
             .note
@@ -512,7 +512,7 @@ fn sanctioned_individual(label: &Label) -> bool {
             .is_some_and(|n| n.split(';').any(|p| p.trim() == "Individual"))
 }
 
-fn label_title(label: &Label) -> String {
+pub(crate) fn label_title(label: &Label) -> String {
     if label.entity.is_empty() {
         label.category.as_str().to_string()
     } else {
@@ -520,7 +520,7 @@ fn label_title(label: &Label) -> String {
     }
 }
 
-fn label_evidence(label: &Label) -> String {
+pub(crate) fn label_evidence(label: &Label) -> String {
     match &label.claim {
         Claim::Attribution {
             source, url, as_of, ..
