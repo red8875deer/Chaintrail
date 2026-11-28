@@ -386,8 +386,6 @@ impl AppService {
     }
 }
 
-/// A trace seed as written in reports ("txid", "txid:vout" or "txid → address"), checked and
-/// normalised so only a real seed is recorded as the trace a continuation came from.
 /// Continuations keep the chain of seeds back to the first trace ("first > … > previous").
 /// Past this many, the first and the latest are kept.
 const MAX_TRAIL: usize = 12;
@@ -404,6 +402,8 @@ fn normalize_trail(text: &str) -> Result<String> {
     Ok(parts.join(" > "))
 }
 
+/// A trace seed as written in reports ("txid", "txid:vout" or "txid → address"), checked and
+/// normalised so only a real seed is recorded as the trace a continuation came from.
 fn normalize_seed(text: &str) -> Result<String> {
     let (tx, address) = match text.split_once('→') {
         Some((tx, address)) => (tx.trim(), Some(address.trim())),
@@ -484,11 +484,24 @@ fn shape_view(shape: &TxShape) -> ShapeView {
 fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_store::Store> {
     let first = match ct_store::Store::open(path) {
         Ok(s) => return Some(s),
+        // Written by a newer ChainTrail: never moved aside (it is not damaged, and that
+        // version still needs it); this one runs without a cache.
+        Err(e @ ct_store::StoreError::SchemaTooNew { .. }) => {
+            warnings.push(format!(
+                "The cache was written by a newer version of ChainTrail ({e}); running without it. Update ChainTrail to use it again."
+            ));
+            return None;
+        }
         Err(e) => e.to_string(),
     };
-    let damaged = ["not a database", "malformed", "corrupt", "schema"]
-        .iter()
-        .any(|k| first.contains(k));
+    let damaged = [
+        "not a database",
+        "malformed",
+        "corrupt",
+        "file is not a database",
+    ]
+    .iter()
+    .any(|k| first.contains(k));
     if damaged {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -527,6 +540,46 @@ pub fn date(unix: u64) -> String {
 mod tests {
     use super::*;
     use ct_core::LabelLookup;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d =
+            std::env::temp_dir().join(format!("ct-service-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn damaged_cache_is_moved_aside_but_a_newer_one_is_kept() {
+        let dir = temp_dir("cache");
+        // Damaged: moved aside, a new cache started.
+        let bad = dir.join("bad.sqlite");
+        std::fs::write(&bad, b"this is not a database at all, just text....").unwrap();
+        let mut warnings = Vec::new();
+        assert!(open_cache(&bad, &mut warnings).is_some());
+        assert!(warnings[0].contains("damaged"), "{warnings:?}");
+        assert!(
+            std::fs::read_dir(&dir).unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("broken-"))
+        );
+        // Written by a newer version (schema 999): left in place, run without a cache.
+        let newer = dir.join("newer.sqlite");
+        drop(ct_store::Store::open(&newer).unwrap());
+        let mut bytes = std::fs::read(&newer).unwrap();
+        bytes[60..64].copy_from_slice(&999u32.to_be_bytes());
+        std::fs::write(&newer, &bytes).unwrap();
+        let mut warnings = Vec::new();
+        assert!(open_cache(&newer, &mut warnings).is_none());
+        assert!(warnings[0].contains("newer version"), "{warnings:?}");
+        assert_eq!(std::fs::read(&newer).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use ct_trace::testing::{MemoryBitcoin, addr, tx, txid};
 
     fn service() -> AppService {

@@ -15,9 +15,37 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-/// Running traces by the id the page gave them, with the flag that stops each.
+/// Running traces by the id the page gave them, with the flag that stops each. A Stop that
+/// arrives before its trace starts is kept briefly (`EARLY_STOP_KEEP`), marked `early`.
 #[derive(Default)]
-struct TraceRuns(Mutex<HashMap<String, Arc<AtomicBool>>>);
+struct TraceRuns(Mutex<HashMap<String, Run>>);
+
+struct Run {
+    stop: Arc<AtomicBool>,
+    early: bool,
+    since: std::time::Instant,
+}
+
+const EARLY_STOP_KEEP: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_RUNS: usize = 1_000;
+
+/// Removes a trace from the registry when its command ends, only if the entry is its own.
+struct Registration<'a> {
+    runs: &'a TraceRuns,
+    id: Option<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            let mut r = self.runs.0.lock().unwrap();
+            if r.get(id).is_some_and(|x| Arc::ptr_eq(&x.stop, &self.stop)) {
+                r.remove(id);
+            }
+        }
+    }
+}
 
 /// Request naming a running trace.
 #[derive(Debug, Deserialize)]
@@ -70,13 +98,39 @@ async fn btc_trace(
     req: TraceRequest,
     id: Option<String>,
 ) -> Res<TraceView> {
-    let stop = Arc::new(AtomicBool::new(false));
-    if let Some(id) = &id {
-        runs.0.lock().unwrap().insert(id.clone(), stop.clone());
-    }
+    // A Stop that arrived before this command is honoured.
+    let stop = match &id {
+        Some(id) => {
+            let mut r = runs.0.lock().unwrap();
+            match r.get_mut(id) {
+                Some(run) if run.early => {
+                    run.early = false;
+                    run.stop.clone()
+                }
+                _ => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    r.insert(
+                        id.clone(),
+                        Run {
+                            stop: stop.clone(),
+                            early: false,
+                            since: std::time::Instant::now(),
+                        },
+                    );
+                    stop
+                }
+            }
+        }
+        None => Arc::new(AtomicBool::new(false)),
+    };
+    let _registered = Registration {
+        runs: &runs,
+        id: id.clone(),
+        stop: stop.clone(),
+    };
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let progress_id = id.clone();
-    let result = service
+    service
         .btc_trace_stoppable(
             req,
             &mut |p: ct_trace::Progress| {
@@ -96,18 +150,28 @@ async fn btc_trace(
             },
             &stop,
         )
-        .await;
-    if let Some(id) = &id {
-        runs.0.lock().unwrap().remove(id);
-    }
-    result
+        .await
 }
 
 /// Stop a running trace: it ends early with what it found.
 #[tauri::command]
 fn trace_stop(runs: State<'_, TraceRuns>, req: TraceIdRequest) {
-    if let Some(stop) = runs.0.lock().unwrap().get(&req.id) {
-        stop.store(true, Ordering::Relaxed);
+    let mut r = runs.0.lock().unwrap();
+    r.retain(|_, run| !run.early || run.since.elapsed() < EARLY_STOP_KEEP);
+    match r.get(&req.id) {
+        Some(run) => run.stop.store(true, Ordering::Relaxed),
+        // Not started yet: remember the Stop for when it does.
+        None if req.id.len() <= 64 && r.len() < MAX_RUNS => {
+            r.insert(
+                req.id,
+                Run {
+                    stop: Arc::new(AtomicBool::new(true)),
+                    early: true,
+                    since: std::time::Instant::now(),
+                },
+            );
+        }
+        None => {}
     }
 }
 

@@ -30,10 +30,46 @@ pub const TOKEN_HEADER: &str = "x-chaintrail-token";
 pub const TRACE_ID_HEADER: &str = "x-chaintrail-trace-id";
 
 /// A trace in progress: its latest progress, and the flag that stops it.
-#[derive(Default)]
 struct TraceRun {
     stop: AtomicBool,
     progress: Mutex<Option<ct_trace::Progress>>,
+    /// Stopped before it started (the Stop request arrived first): kept briefly, so the
+    /// trace stops as soon as it starts.
+    early: AtomicBool,
+    since: std::time::Instant,
+}
+
+impl TraceRun {
+    fn new(stopped: bool) -> Self {
+        TraceRun {
+            stop: AtomicBool::new(stopped),
+            progress: Mutex::new(None),
+            early: AtomicBool::new(stopped),
+            since: std::time::Instant::now(),
+        }
+    }
+}
+
+/// An early Stop is remembered this long for its trace to start.
+const EARLY_STOP_KEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Removes a trace from the registry when its request ends, however it ends (finished,
+/// failed, or the connection dropped), and only if the entry is still this trace's.
+struct Registration<'a> {
+    traces: &'a Mutex<HashMap<String, Arc<TraceRun>>>,
+    id: Option<String>,
+    run: Arc<TraceRun>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            let mut t = self.traces.lock().unwrap();
+            if t.get(id).is_some_and(|r| Arc::ptr_eq(r, &self.run)) {
+                t.remove(id);
+            }
+        }
+    }
 }
 
 struct AppState {
@@ -45,6 +81,14 @@ struct AppState {
 #[derive(serde::Deserialize)]
 struct TraceIdRequest {
     id: String,
+}
+
+/// Entries kept in the trace registry at most (running traces and early stops).
+const MAX_TRACES: usize = 1_000;
+
+/// A short id from the page: letters, digits and dashes.
+fn valid_trace_id(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 pub fn new_token() -> Result<String> {
@@ -104,8 +148,34 @@ fn local_host(headers: &HeaderMap) -> bool {
     headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| h.rsplit_once(':').map_or(h, |(name, _)| name))
-        .is_some_and(|name| matches!(name, "127.0.0.1" | "localhost" | "[::1]"))
+        .is_some_and(is_local_name)
+}
+
+/// "localhost", "127.0.0.1" or "[::1]", with or without a port, in any letter case.
+fn is_local_name(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        // [IPv6]:port
+        match rest.split_once(']') {
+            Some((ip, port)) if port.is_empty() || is_port(port) => format!("[{ip}]"),
+            _ => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((name, port)) if is_port(port) => name.to_string(),
+            Some(_) => return false,
+            None => host.to_string(),
+        }
+    };
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.trim_end_matches('.'),
+        "127.0.0.1" | "localhost" | "[::1]"
+    )
+}
+
+fn is_port(s: &str) -> bool {
+    let p = s.strip_prefix(':').unwrap_or(s);
+    !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit())
 }
 
 pub async fn run(
@@ -185,29 +255,36 @@ async fn api(
                 let id = headers
                     .get(TRACE_ID_HEADER)
                     .and_then(|v| v.to_str().ok())
-                    .filter(|v| {
-                        !v.is_empty()
-                            && v.len() <= 64
-                            && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    })
+                    .filter(|v| valid_trace_id(v))
                     .map(str::to_owned);
-                let run = Arc::new(TraceRun::default());
-                if let Some(id) = &id {
-                    state.traces.lock().unwrap().insert(id.clone(), run.clone());
-                }
+                // A Stop that arrived before this request is honoured.
+                let run = match &id {
+                    Some(id) => {
+                        let mut t = state.traces.lock().unwrap();
+                        match t.get(id) {
+                            Some(r) if r.early.swap(false, Ordering::Relaxed) => r.clone(),
+                            _ => {
+                                let r = Arc::new(TraceRun::new(false));
+                                t.insert(id.clone(), r.clone());
+                                r
+                            }
+                        }
+                    }
+                    None => Arc::new(TraceRun::new(false)),
+                };
+                let _registered = Registration {
+                    traces: &state.traces,
+                    id: id.clone(),
+                    run: run.clone(),
+                };
                 let progress_run = run.clone();
-                let result = s
-                    .btc_trace_stoppable(
-                        r,
-                        &mut move |p| *progress_run.progress.lock().unwrap() = Some(p),
-                        &run.stop,
-                    )
-                    .await
-                    .and_then(json);
-                if let Some(id) = &id {
-                    state.traces.lock().unwrap().remove(id);
-                }
-                result
+                s.btc_trace_stoppable(
+                    r,
+                    &mut move |p| *progress_run.progress.lock().unwrap() = Some(p),
+                    &run.stop,
+                )
+                .await
+                .and_then(json)
             }
             Err(e) => Err(e),
         },
@@ -229,8 +306,18 @@ async fn api(
         // Stop a running trace: it ends early with what it found.
         "trace_stop" => match parse::<TraceIdRequest>(&body) {
             Ok(r) => {
-                if let Some(run) = state.traces.lock().unwrap().get(&r.id) {
-                    run.stop.store(true, Ordering::Relaxed);
+                let mut t = state.traces.lock().unwrap();
+                // Early stops that no trace picked up are forgotten after a while.
+                t.retain(|_, run| {
+                    !run.early.load(Ordering::Relaxed) || run.since.elapsed() < EARLY_STOP_KEEP
+                });
+                match t.get(&r.id) {
+                    Some(run) => run.stop.store(true, Ordering::Relaxed),
+                    // Not started yet: remember the Stop for when it does.
+                    None if valid_trace_id(&r.id) && t.len() < MAX_TRACES => {
+                        t.insert(r.id.clone(), Arc::new(TraceRun::new(true)));
+                    }
+                    None => {}
                 }
                 Ok(serde_json::json!({}))
             }
@@ -301,6 +388,16 @@ mod tests {
     }
 
     async fn post(base: &str, cmd: &str, token: Option<&str>, body: &str) -> (u16, String) {
+        post_with(base, cmd, token, body, "").await
+    }
+
+    async fn post_with(
+        base: &str,
+        cmd: &str,
+        token: Option<&str>,
+        body: &str,
+        extra: &str,
+    ) -> (u16, String) {
         // Minimal HTTP/1.1 client over a raw socket, to avoid a test-only HTTP dependency.
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let host = base.trim_start_matches("http://");
@@ -309,7 +406,7 @@ mod tests {
             .map(|t| format!("{TOKEN_HEADER}: {t}\r\n"))
             .unwrap_or_default();
         let req = format!(
-            "POST /api/{cmd} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /api/{cmd} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n{auth}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         s.write_all(req.as_bytes()).await.unwrap();
@@ -350,5 +447,61 @@ mod tests {
 
         let (code, _) = post(&base, "nope", Some(&token), "").await;
         assert_eq!(code, 404);
+    }
+
+    #[tokio::test]
+    async fn a_stop_sent_before_the_trace_starts_is_honoured() {
+        let (base, token) = start().await;
+        let (code, _) = post(&base, "trace_stop", Some(&token), r#"{"id":"early-1"}"#).await;
+        assert_eq!(code, 200);
+        let (_, body) = post_with(
+            &base,
+            "btc_trace",
+            Some(&token),
+            &format!(r#"{{"txid":"{}","vout":0,"direction":"forward"}}"#, txid(1)),
+            &format!("{TRACE_ID_HEADER}: early-1\r\n"),
+        )
+        .await;
+        // Stopped before anything was fetched: the request ends as cancelled.
+        assert!(body.contains(r#""kind":"cancelled""#), "{body}");
+        // The registry is cleaned up when the request ends.
+        let (_, body) = post(&base, "trace_progress", Some(&token), r#"{"id":"early-1"}"#).await;
+        assert_eq!(body, "null");
+        // A later trace with another id is not affected.
+        let (code, body) = post_with(
+            &base,
+            "btc_trace",
+            Some(&token),
+            &format!(r#"{{"txid":"{}","vout":0,"direction":"forward"}}"#, txid(1)),
+            &format!("{TRACE_ID_HEADER}: other-2\r\n"),
+        )
+        .await;
+        assert_eq!(code, 200, "{body}");
+        assert!(!body.contains("stopped"), "{body}");
+    }
+
+    #[test]
+    fn local_host_names() {
+        for ok in [
+            "localhost",
+            "LOCALHOST:7979",
+            "127.0.0.1:7979",
+            "127.0.0.1",
+            "[::1]",
+            "[::1]:7979",
+            "localhost.:80",
+        ] {
+            assert!(is_local_name(ok), "{ok}");
+        }
+        for bad in [
+            "evil.example:7979",
+            "127.0.0.1.evil.example",
+            "localhost:abc",
+            "[::2]:7979",
+            "[::1]x",
+            "",
+        ] {
+            assert!(!is_local_name(bad), "{bad}");
+        }
     }
 }

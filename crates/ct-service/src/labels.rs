@@ -114,11 +114,23 @@ pub fn add_user_label(
     if entity.trim().is_empty() {
         return Err(ServiceError::invalid("entity name is required"));
     }
-    // Plain, bounded text: labels are shown and exported to others. Direction-override
-    // characters can make a name read differently from what it is.
+    // Plain, bounded text: labels are shown and exported to others. Direction-override and
+    // invisible (zero-width) characters can make a name read differently from what it is,
+    // or two different names look the same.
     let bidi = |s: &str| {
-        s.chars()
-            .any(|c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}'))
+        s.chars().any(|c| {
+            matches!(
+                c,
+                '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{FEFF}'
+                    | '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+            )
+        })
     };
     for (name, text, max) in [
         ("entity name", Some(entity), 200),
@@ -181,6 +193,8 @@ pub fn write_ofac_pack(xml: &str, out: &Path) -> Result<(PackFile, OfacStats)> {
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // Under the same lock as label edits: two updates at once never interleave.
+    let _lock = FileLock::acquire(out)?;
     write_atomic(out, &pack.to_toml())?;
     Ok((pack, stats))
 }
@@ -192,4 +206,50 @@ pub async fn download_ofac() -> Result<String> {
         ..Default::default()
     })?;
     Ok(http.get_text("OFAC", OFAC_SDN_URL).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ct_core::Chain;
+
+    #[test]
+    fn label_text_must_read_as_it_is() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ct-labels-{}-{nanos}", std::process::id()));
+        let a = Address::parse(Chain::Bitcoin, "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2").unwrap();
+        let add = |entity: &str, note: Option<&str>| {
+            add_user_label(
+                &dir,
+                &a,
+                entity,
+                EntityCategory::Exchange,
+                Confidence::Medium,
+                note.map(str::to_string),
+                None,
+            )
+        };
+        for bad in [
+            "Bin\u{200B}ance",      // zero-width space: looks like "Binance"
+            "Exchange\u{202E}gnaS", // right-to-left override
+            "Ex\u{FEFF}change",
+            "Ex\u{00AD}change",
+            "line\u{0007}bell",
+        ] {
+            assert!(add(bad, None).is_err(), "{bad:?}");
+        }
+        assert!(add("Fine", Some(&"x".repeat(1_001))).is_err());
+        assert!(add(&"y".repeat(201), None).is_err());
+        assert!(
+            add(
+                "Example Exchange (Zürich)",
+                Some("from its own reserve list\nchecked")
+            )
+            .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
