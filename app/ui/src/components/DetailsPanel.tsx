@@ -5,7 +5,7 @@ import type { Claim, GraphNode, Lead, TraceView } from "../api/types";
 import { formatBtcShort, formatShare, formatUtc, shortId } from "../lib/format";
 import { type Display, edgeById, isGroupId, leadPath, nodeById, nodeForLead } from "../lib/graph";
 import { categoryName, describeClaim, leadKindExplanation, leadKindName, roleText } from "../lib/meaning";
-import { type TraceParams, href } from "../lib/route";
+import { type TraceParams, continuationTrail, href } from "../lib/route";
 import { Basis, Btc, CategoryTag, Id, Meter } from "./bits";
 import { FreezeBlock } from "./FreezeBlock";
 import { RequestBlock, useOnChainAmount } from "./RequestBlock";
@@ -66,7 +66,7 @@ function nextTrace(
           direction: r.direction,
           share: lead.amount,
           mixed: lead.mixed_in ?? undefined,
-          from: r.seed,
+          from: continuationTrail(r),
           run: true,
         },
       };
@@ -86,6 +86,9 @@ function nextTrace(
       return {
         label: "Trace onward through this service",
         caution:
+          (lead.category === "sanctioned"
+            ? "A sanctioned service: check legal and reporting obligations before acting on these funds. "
+            : "") +
           "A service pools many customers' funds: after a deposit, which payments carry these funds is an allocation, not a link. Records from the service are more reliable." +
           (others > 0
             ? ` This follows the largest deposit (transaction ${shortId(txid)}); the ${others} other${others === 1 ? "" : "s"} would be separate traces.`
@@ -97,7 +100,7 @@ function nextTrace(
           share,
           // That deposit's own mixing; the service's own spends then mix (the engine marks it).
           mixed: flows.find((f) => f.mixed_in)?.mixed_in ?? undefined,
-          from: r.seed,
+          from: continuationTrail(r),
           run: true,
         },
       };
@@ -131,7 +134,7 @@ function nextTrace(
         direction: "forward",
         share: flows.reduce((sum, f) => sum + f.amount, 0) || edge.amount,
         mixed: flows.find((f) => f.mixed_in)?.mixed_in ?? undefined,
-        from: r.seed,
+        from: continuationTrail(r),
         run: true,
       },
     };
@@ -156,7 +159,7 @@ function nextTrace(
       direction: "backward",
       share: coinShare,
       mixed: flows.find((f) => f.from_coin === coinRef && f.mixed_in)?.mixed_in ?? undefined,
-      from: r.seed,
+      from: continuationTrail(r),
       run: true,
     },
   };
@@ -411,12 +414,17 @@ function NodeTimes({ view, node }: { view: TraceView; node: GraphNode }) {
 /** The route to a lead as dated steps, with long pauses pointed out. */
 function RouteTimeline({ view, lead }: { view: TraceView; lead: Lead }) {
   const r = view.report;
-  const timeOf = (txid: string) => {
-    const t = r.flows.filter((f) => f.txid === txid && f.time !== null).map((f) => f.time!);
-    if (t.length) return Math.min(...t);
-    return r.seed_outputs.find((o) => o.txid === txid)?.time ?? null;
+  // A step's time; "unconfirmed" only for a transaction the trace fetched without a block,
+  // "not fetched" for one beyond the limits (only its id is known).
+  const timeOf = (txid: string): { time: number | null; fetched: boolean } => {
+    const fs = r.flows.filter((f) => f.txid === txid);
+    const t = fs.filter((f) => f.time !== null).map((f) => f.time!);
+    if (t.length) return { time: Math.min(...t), fetched: true };
+    const seed = r.seed_outputs.find((o) => o.txid === txid);
+    if (seed) return { time: seed.time ?? null, fetched: true };
+    return { time: null, fetched: fs.length > 0 };
   };
-  const steps = lead.path.map((txid) => ({ txid, time: timeOf(txid) }));
+  const steps = lead.path.map((txid) => ({ txid, ...timeOf(txid) }));
   return (
     <details className="route-timeline" open={steps.length <= 6}>
       <summary className="small">
@@ -428,7 +436,8 @@ function RouteTimeline({ view, lead }: { view: TraceView; lead: Lead }) {
           const gap = st.time !== null && prev !== null ? Math.abs(st.time - prev) : null;
           return (
             <li key={`${st.txid}-${i}`}>
-              {formatUtc(st.time, "unconfirmed")} <Id value={st.txid} short href={href({ page: "tx", txid: st.txid })} />
+              {st.time !== null ? formatUtc(st.time) : st.fetched ? "unconfirmed" : "not fetched (beyond the trace's limits)"}{" "}
+              <Id value={st.txid} short href={href({ page: "tx", txid: st.txid })} />
               {gap !== null && gap >= LONG_GAP_DAYS * DAY && (
                 <strong className="small"> · funds sat {days(gap)} before this</strong>
               )}
@@ -478,9 +487,12 @@ function NodeDetails({
   const partRoute = lead !== undefined && lead.hops > 0 && routeAmount > 0 && routeAmount * 100 < lead.amount * 99;
   const seen = r.labels_seen.find((l) => l.address.value === node.address);
   const next = nextTrace(view, node, lead);
+  // The chosen lead's own title: several leads can end at one address (one per sweep, say),
+  // and the node's name is only one of them.
   const title =
+    lead?.title ??
     node.entity ??
-    (node.seed ? "Start of the trace" : lead ? lead.title : node.kind === "transaction" ? "Transaction" : "Address");
+    (node.seed ? "Start of the trace" : node.kind === "transaction" ? "Transaction" : "Address");
 
   return (
     <section className="details" aria-label="Selected item">
@@ -492,11 +504,27 @@ function NodeDetails({
       </div>
       {node.address && <Id value={node.address} />}
       {node.txid && <Id value={node.txid} short href={href({ page: "tx", txid: node.txid })} />}
-      {(node.category || node.confidence) && (
+      {/* One confidence on the card: the lead's (with its basis) when this is a lead, else
+          how sure the identification of this address is. */}
+      {lead ? (
         <div className="lead-meta">
-          {node.category && <CategoryTag category={node.category} />}
-          {node.confidence && <Meter confidence={node.confidence} />}
+          {(lead.category ?? node.category) && <CategoryTag category={(lead.category ?? node.category)!} />}
+          <Meter confidence={lead.confidence} />
+          <Basis claim={lead.claim} />
+          {lead.mixed_in && <span className="small muted">pro-rata share</span>}
         </div>
+      ) : (
+        (node.category || node.confidence) && (
+          <div className="lead-meta">
+            {node.category && <CategoryTag category={node.category} />}
+            {node.confidence && (
+              <>
+                <Meter confidence={node.confidence} />
+                <span className="small muted">identification</span>
+              </>
+            )}
+          </div>
+        )
       )}
       {/* Actions first: the card scrolls, and these are what an investigator does next. */}
       <div className="actions">
@@ -545,11 +573,23 @@ function NodeDetails({
           )}
           {otherLeads.length > 0 && (
             <div className="small">
-              Funds also reached this address by {otherLeads.length === 1 ? "another route" : `${otherLeads.length} other routes`}:
+              Funds also reached this address by {otherLeads.length === 1 ? "another route" : `${otherLeads.length} other routes`}
+              {" "}(in all, <Btc sats={here.reduce((sum, i) => sum + (r.leads[i]?.amount ?? 0), 0)} /> in {here.length} leads here):
               <ul className="evidence">
-                {otherLeads.map((i) => (
-                  <li key={i}>
-                    {r.leads[i]!.title}: <Btc sats={r.leads[i]!.amount} />
+                {[
+                  ...otherLeads
+                    .reduce((m, i) => {
+                      const l = r.leads[i]!;
+                      const g = m.get(l.title) ?? { title: l.title, amount: 0, n: 0 };
+                      g.amount += l.amount;
+                      g.n += 1;
+                      return m.set(l.title, g);
+                    }, new Map<string, { title: string; amount: number; n: number }>())
+                    .values(),
+                ].map((g) => (
+                  <li key={g.title}>
+                    {g.title}: <Btc sats={g.amount} />
+                    {g.n > 1 && <span className="muted"> ({g.n} coins)</span>}
                   </li>
                 ))}
               </ul>

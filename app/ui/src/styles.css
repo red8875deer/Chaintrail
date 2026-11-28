@@ -1127,17 +1127,36 @@ table.ledger a:hover,
   text-align: right;
 }
 
-/* The details of what is selected stay in view while the list below scrolls. */
-.details-anchor:has(> .details) {
-  position: sticky;
-  top: -16px;
-  z-index: 3;
-  max-height: 48vh;
+/* The details of what is selected have their own area above the list: both scroll on
+   their own, nothing is drawn under the details, and they can take the whole panel. */
+.side-details {
+  flex: 0 1 auto;
+  max-height: 58%;
   overflow: auto;
-  margin: -16px -18px 0;
-  padding: 16px 18px 10px;
-  background: var(--surface);
-  box-shadow: 0 8px 12px -10px rgba(0, 0, 0, 0.25);
+  padding: 14px 18px 8px;
+  border-bottom: 1px solid var(--rule);
+  box-shadow: 0 8px 12px -12px rgba(0, 0, 0, 0.3);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.side-details:not(:has(.details)) {
+  display: none;
+}
+.side.details-full .side-details {
+  flex: 1 1 auto;
+  max-height: none;
+}
+.side.details-full .side-scroll {
+  display: none;
+}
+.side-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.details-size {
+  justify-self: end;
+  margin-bottom: -4px;
 }
 /* Rows take their content's height (a scrolling child must not be squeezed to nothing). */
 .side-scroll {
@@ -1245,12 +1264,16 @@ table.ledger a:hover,
   .side-scroll {
     overflow: visible;
   }
-  .details-anchor:has(> .details) {
-    position: static;
+  .side-details {
     max-height: none;
-    margin: 0;
-    padding: 0;
+    overflow: visible;
     box-shadow: none;
+  }
+  .side.details-full .side-scroll {
+    display: grid;
+  }
+  .details-size {
+    display: none;
   }
   .view-note {
     font-size: 0.78rem;
@@ -1305,14 +1328,6 @@ table.ledger a:hover,
 .details-anchor {
   min-width: 0;
   max-width: 100%;
-}
-/* The sticky card spans the whole column (its negative margins), so the list never shows
-   along its edge. */
-@media (min-width: 901px) {
-  .details-anchor:has(> .details) {
-    max-width: none;
-    width: calc(100% + 36px);
-  }
 }
 
 .small-branches {
@@ -1413,4 +1428,75 @@ h1.mono {
 }
 .app:has(> .mock-banner + .mock-banner) {
   grid-template-rows: auto auto auto 1fr;
+}
+
+/* A partial result (stopped early, data errors) says so wherever it is read. */
+.partial-banner {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px;
+  border-left: 4px solid var(--amber);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.partial-banner p {
+  margin: 0;
+}
+.side .partial-banner {
+  margin-bottom: 10px;
+}
+
+/* Limits that differ from the defaults are visible without opening "Limits and options". */
+.custom-limits {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+}
+
+.saved-note {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.callout.sanctions {
+  border-left-color: var(--danger);
+}
+
+/* Leads at one address with the same outcome: one row, coins on request. */
+.lead-group {
+  list-style: none;
+}
+.lead-group > ul {
+  margin: 0;
+  padding: 0;
+}
+.group-coins {
+  margin: 2px 0 6px 12px;
+}
+.group-members {
+  margin: 0 0 8px 12px;
+  padding: 0 0 0 8px;
+  border-left: 2px solid var(--rule);
+}
+
+.row-actions {
+  white-space: nowrap;
+}
+.row-actions .btn + .btn {
+  margin-left: 4px;
+}
+
+.form-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.boot {
+  padding: 2rem;
+  color: var(--muted);
 }

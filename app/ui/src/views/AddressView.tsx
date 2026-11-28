@@ -111,21 +111,43 @@ export function AddressView({ address }: { address: string }) {
                       <td className="num">
                         <Btc sats={t.net} signed />
                       </td>
-                      <td className="num">
+                      <td className="num row-actions">
+                        {/* Both directions on every row: a payment in can be followed on or
+                            back; a payment out can be followed to its recipients or back. */}
                         {t.net > 0 ? (
-                          <a
-                            className="btn subtle"
-                            href={href({ page: "trace", params: { txid: t.txid, to: address, direction: "forward", run: true } })}
-                          >
-                            Trace where it went
-                          </a>
+                          <>
+                            <a
+                              className="btn subtle"
+                              href={href({ page: "trace", params: { txid: t.txid, to: address, direction: "forward", run: true } })}
+                              title="Follow what this transaction paid to this address"
+                            >
+                              Where it went
+                            </a>
+                            <a
+                              className="btn subtle"
+                              href={href({ page: "trace", params: { txid: t.txid, to: address, direction: "backward", run: true } })}
+                              title="Trace back where this payment to this address came from"
+                            >
+                              Where it came from
+                            </a>
+                          </>
                         ) : (
-                          <a
-                            className="btn subtle"
-                            href={href({ page: "trace", params: { txid: t.txid, direction: "backward", run: true } })}
-                          >
-                            Trace where it came from
-                          </a>
+                          <>
+                            <a
+                              className="btn subtle"
+                              href={href({ page: "trace", params: { txid: t.txid, direction: "forward", run: true } })}
+                              title="Follow every output of this transaction (the change back to this address too)"
+                            >
+                              Where it went
+                            </a>
+                            <a
+                              className="btn subtle"
+                              href={href({ page: "trace", params: { txid: t.txid, direction: "backward", run: true } })}
+                              title="Trace back where this transaction's funds came from"
+                            >
+                              Where it came from
+                            </a>
+                          </>
                         )}
                       </td>
                     </tr>

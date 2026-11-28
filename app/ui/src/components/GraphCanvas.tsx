@@ -29,6 +29,10 @@ export interface GraphControls {
 const MIN_READABLE_ZOOM = 0.8;
 /** Small graphs are not blown up: more context, steadier text size between traces. */
 const MAX_FIT_ZOOM = 1.15;
+/** "Fit" shows even the largest graph whole (as an overview: labels are not readable). */
+const MIN_OVERVIEW_ZOOM = 0.01;
+/** Above this many nodes the view is not adjusted to avoid cutting nodes (cost). */
+const UNCUT_MAX_NODES = 1500;
 /** Room around the graph; more at the top (notice) and bottom (toolbar, legend). */
 const PAD = { top: 28, bottom: 60, left: 48, right: 48 };
 const MOVE_MS = 350;
@@ -84,7 +88,7 @@ function view(cy: Core, eles: Eles, focus: Eles | null, animate: boolean, overvi
   const w = Math.max(cy.width() - PAD.left - PAD.right, 100);
   const h = Math.max(cy.height() - PAD.top - PAD.bottom, 100);
   const fitZoom = Math.min(w / Math.max(bb.w, 1), h / Math.max(bb.h, 1));
-  const zoom = Math.max(overview ? 0.1 : MIN_READABLE_ZOOM, Math.min(MAX_FIT_ZOOM, fitZoom));
+  const zoom = Math.max(overview ? MIN_OVERVIEW_ZOOM : MIN_READABLE_ZOOM, Math.min(MAX_FIT_ZOOM, fitZoom));
   let cx = bb.x1 + bb.w / 2;
   let cy_ = bb.y1 + bb.h / 2;
   if (zoom > fitZoom && focus && focus.nonempty()) {
@@ -95,6 +99,43 @@ function view(cy: Core, eles: Eles, focus: Eles | null, animate: boolean, overvi
     const clamp = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v)));
     cx = clamp(cx, f.x2 + m - halfW, f.x1 - m + halfW);
     cy_ = clamp(cy_, f.y2 + m - halfH, f.y1 - m + halfH);
+  }
+  // Nodes cut by the canvas edge read wrong (an amount half shown): move the view, a little,
+  // so as few as possible are cut, keeping the focus in view.
+  if (!overview && zoom > fitZoom && cy.nodes().length <= UNCUT_MAX_NODES) {
+    const halfW = w / 2 / zoom;
+    const halfH = h / 2 / zoom;
+    const m = 10 / zoom;
+    const f = focus && focus.nonempty() ? focus.boundingBox() : null;
+    const boxes = cy.nodes().map((n) => n.boundingBox({ includeLabels: true }));
+    const best = (c: number, half: number, lo: (b: (typeof boxes)[number]) => number, hi: (b: (typeof boxes)[number]) => number, fLo?: number, fHi?: number) => {
+      const cuts = (x: number) => {
+        const a = x - half;
+        const z = x + half;
+        return boxes.reduce((k, b) => k + ((lo(b) < a && hi(b) > a) || (lo(b) < z && hi(b) > z) ? 1 : 0), 0);
+      };
+      const keeps = (x: number) => fLo === undefined || fHi === undefined || (fLo >= x - half && fHi <= x + half);
+      const options = [c];
+      for (const b of boxes) {
+        const a = c - half;
+        const z = c + half;
+        if (lo(b) < a && hi(b) > a) options.push(c + (lo(b) - m - a), c + (hi(b) + m - a));
+        if (lo(b) < z && hi(b) > z) options.push(c + (hi(b) + m - z), c + (lo(b) - m - z));
+      }
+      let pick = c;
+      let score = [cuts(c), 0];
+      for (const x of options) {
+        if (!keeps(x)) continue;
+        const sc = [cuts(x), Math.abs(x - c)];
+        if (sc[0]! < score[0]! || (sc[0] === score[0] && sc[1]! < score[1]!)) {
+          pick = x;
+          score = sc;
+        }
+      }
+      return pick;
+    };
+    cx = best(cx, halfW, (b) => b.x1, (b) => b.x2, f?.x1, f?.x2);
+    cy_ = best(cy_, halfH, (b) => b.y1, (b) => b.y2, f?.y1, f?.y2);
   }
   // Never show the start of the trace cut in half (its amount would read wrong): bring it
   // fully into view if the focus stays in view, else move it fully out.
@@ -511,7 +552,7 @@ export function GraphCanvas({
       container: host.current,
       elements: [],
       style: graphStyle(readPalette()),
-      minZoom: 0.1,
+      minZoom: MIN_OVERVIEW_ZOOM,
       maxZoom: 3,
       boxSelectionEnabled: false,
     });
@@ -569,11 +610,30 @@ export function GraphCanvas({
       },
       // Sharp but within the browser's canvas size limit (a too-large canvas silently
       // yields an empty image).
+      // The image is an exhibit: nothing is dimmed or selected in it, whatever is on screen.
       png: () => {
         if (cy.elements().empty()) return "";
         const bb = cy.elements().boundingBox();
         const scale = Math.min(2, 16000 / Math.max(bb.w, bb.h, 1), Math.sqrt(120e6 / Math.max(bb.w * bb.h, 1)));
-        return cy.png({ full: true, scale, bg: readPalette().surface });
+        const dim = cy.elements(".dim");
+        const lit = cy.elements(".path");
+        const hover = cy.elements(".hover");
+        const sel = cy.elements(":selected");
+        cy.batch(() => {
+          dim.removeClass("dim");
+          lit.removeClass("path");
+          hover.removeClass("hover");
+          sel.unselect();
+        });
+        try {
+          return cy.png({ full: true, scale, bg: readPalette().surface });
+        } finally {
+          cy.batch(() => {
+            dim.addClass("dim");
+            lit.addClass("path");
+            sel.select();
+          });
+        }
       },
       focus: (id: string) => {
         const el = cy.getElementById(id);

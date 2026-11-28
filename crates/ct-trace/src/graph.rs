@@ -116,7 +116,11 @@ impl Builder {
                         let label = format!("tx {}", short_address(&t));
                         (None, Some(t), label)
                     }
-                    NodeKind::NoAddress => (None, None, "no address".to_string()),
+                    NodeKind::NoAddress => (
+                        None,
+                        None,
+                        "no address (pay-to-pubkey or other script)".to_string(),
+                    ),
                 };
                 self.nodes.push(GraphNode {
                     id: id.to_string(),

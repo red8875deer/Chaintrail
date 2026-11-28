@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use ct_service::views::*;
 use ct_service::{AppService, ServiceConfig, ServiceError};
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 /// Running traces by the id the page gave them, with the flag that stops each.
 #[derive(Default)]
@@ -132,6 +133,42 @@ async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpda
     service.update_ofac().await
 }
 
+/// An export to save: the suggested file name and its bytes.
+#[derive(Debug, Deserialize)]
+struct SaveRequest {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// Save an export where the investigator chooses (a save dialog, opening in Downloads).
+/// Returns the path written, or `None` if the dialog was cancelled.
+#[tauri::command]
+async fn save_export(app: tauri::AppHandle, req: SaveRequest) -> Result<Option<String>, String> {
+    // Only a plain file name is suggested: the dialog decides the folder.
+    let name = std::path::Path::new(&req.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("chaintrail-export")
+        .to_string();
+    let mut dialog = app.dialog().file().set_file_name(&name);
+    if let Ok(dir) = app.path().download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(ext) = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
+        dialog = dialog.add_filter(ext.to_uppercase(), &[ext]);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, &req.bytes)
+        .map_err(|e| format!("could not save {}: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// Warnings and errors go to `chaintrail.log` in the app's data folder (the window has no
 /// console), so problems such as a data source falling back can be looked up later.
 fn start_log() -> Option<std::path::PathBuf> {
@@ -168,9 +205,11 @@ fn main() {
         }
     };
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(service)
         .manage(TraceRuns::default())
         .invoke_handler(tauri::generate_handler![
+            save_export,
             trace_stop,
             status,
             resolve,

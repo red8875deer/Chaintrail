@@ -1,10 +1,10 @@
 // Leads: where the traced funds ended up (or came from), largest first.
 
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import type { Lead, TraceView } from "../api/types";
 import { formatBtc, formatShare, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
-import { href } from "../lib/route";
+import { continuationTrail, href } from "../lib/route";
 import { Basis, Btc, Meter, categoryColor } from "./bits";
 
 function LeadRow({
@@ -14,6 +14,7 @@ function LeadRow({
   selected,
   tabbable,
   onSelect,
+  count,
 }: {
   lead: Lead;
   index: number;
@@ -22,6 +23,8 @@ function LeadRow({
   /** The one row of the list reachable with Tab (arrow keys move within the list). */
   tabbable: boolean;
   onSelect: (i: number) => void;
+  /** Standing for this many leads at one address (the amount is their total). */
+  count?: number;
 }) {
   const pct = Number(shareBasisPoints(lead.amount, total)) / 100;
   const colour =
@@ -50,6 +53,7 @@ function LeadRow({
         <span className="lead-title">
           <span className="swatch" style={{ background: colour }} />
           {lead.title}
+          {count !== undefined && <span className="muted small"> · {count} coins, total</span>}
         </span>
       </div>
       {(lead.address || lead.txid) && (
@@ -83,6 +87,128 @@ function LeadRow({
         {lead.first_time !== null && <span>{formatUtcDate(lead.first_time)}</span>}
       </div>
     </li>
+  );
+}
+
+/** Leads with the same outcome at the same address (coins of one wallet stopped at the hop
+ * limit, say): one row with the total, its coins listed on request. */
+interface LeadGroup {
+  key: string;
+  members: { lead: Lead; index: number }[];
+  amount: number;
+}
+
+export function groupLeads(list: { lead: Lead; index: number }[]): LeadGroup[] {
+  const by = new Map<string, LeadGroup>();
+  const out: LeadGroup[] = [];
+  for (const x of list) {
+    const key = x.lead.address ? `${x.lead.title}|${x.lead.address.value}` : `#${x.index}`;
+    let g = by.get(key);
+    if (!g) {
+      g = { key, members: [], amount: 0 };
+      by.set(key, g);
+      out.push(g);
+    }
+    g.members.push(x);
+    g.amount += x.lead.amount;
+  }
+  return out;
+}
+
+function LeadList({
+  groups,
+  label,
+  total,
+  selectedLead,
+  onSelect,
+  onClear,
+  style,
+}: {
+  groups: LeadGroup[];
+  label: string;
+  total: number;
+  selectedLead: number | null;
+  onSelect: (i: number) => void;
+  onClear?: () => void;
+  style?: CSSProperties;
+}) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => setOpen(new Set()), [groups]);
+  const all = groups.flatMap((g) => g.members);
+  const selectedHere = all.some((x) => x.index === selectedLead);
+  let first = true;
+  const tab = (i: number) => {
+    const t = selectedHere ? selectedLead === i : first;
+    first = false;
+    return t;
+  };
+  return (
+    <ul className="leads" role="listbox" aria-label={label} style={style} onKeyDown={listKeys(onSelect, onClear)}>
+      {groups.map((g) => {
+        if (g.members.length === 1) {
+          const { lead, index } = g.members[0]!;
+          return (
+            <LeadRow
+              key={index}
+              lead={lead}
+              index={index}
+              total={total}
+              selected={selectedLead === index}
+              tabbable={tab(index)}
+              onSelect={onSelect}
+            />
+          );
+        }
+        // The group row stands for its largest coin; the coins open under it.
+        const head = g.members.reduce((a, b) => (b.lead.amount > a.lead.amount ? b : a));
+        const expanded = open.has(g.key) || g.members.some((x) => x.index === selectedLead && x !== head);
+        return (
+          <li key={g.key} className="lead-group" role="presentation">
+            <ul role="presentation">
+              <LeadRow
+                lead={{ ...head.lead, amount: g.amount }}
+                index={head.index}
+                total={total}
+                selected={selectedLead === head.index}
+                tabbable={tab(head.index)}
+                onSelect={onSelect}
+                count={g.members.length}
+              />
+            </ul>
+            <button
+              type="button"
+              className="linklike small group-coins"
+              aria-expanded={expanded}
+              onClick={() =>
+                setOpen((cur) => {
+                  const n = new Set(cur);
+                  if (n.has(g.key)) n.delete(g.key);
+                  else n.add(g.key);
+                  return n;
+                })
+              }
+            >
+              {expanded ? "Hide" : "Show"} the {g.members.length} coins
+            </button>
+            {expanded && (
+              <ul role="presentation" className="group-members">
+                {g.members.map(({ lead, index }) => (
+                  <LeadRow
+                    key={index}
+                    lead={lead}
+                    index={index}
+                    total={total}
+                    selected={selectedLead === index}
+                    tabbable={false}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -294,7 +420,7 @@ function SmallBranches({ view }: { view: TraceView }) {
                   direction: r.direction,
                   share: b.amount,
                   mixed: b.mixed_in ?? undefined,
-                  from: r.seed,
+                  from: continuationTrail(r),
                   run: true,
                 },
               })}
@@ -359,6 +485,9 @@ export function LeadsPanel({
   const found = indexed.filter((x) => x.lead.kind.kind !== "unexplored");
   const open = indexed.filter((x) => x.lead.kind.kind === "unexplored");
   const openTotal = open.reduce((s, x) => s + x.lead.amount, 0);
+  // Recomputed only when the leads shown change (a group's opened coins stay open).
+  const foundGroups = useMemo(() => groupLeads(found), [view, filter]);
+  const openGroups = useMemo(() => groupLeads(open), [view, filter]);
   // With no endpoint reached, the branches not followed are the result: show them.
   useEffect(() => setShowOpen(found.length === 0), [view, found.length]);
   useEffect(() => {
@@ -421,19 +550,14 @@ export function LeadsPanel({
             to follow small amounts.
           </p>
         )}
-        <ul className="leads" role="listbox" aria-label="Leads" onKeyDown={listKeys(onSelectLead, onClearLead)}>
-          {found.map(({ lead, index }, k) => (
-            <LeadRow
-              key={index}
-              lead={lead}
-              index={index}
-              total={r.seed_amount}
-              selected={selectedLead === index}
-              tabbable={found.some((x) => x.index === selectedLead) ? selectedLead === index : k === 0}
-              onSelect={onSelectLead}
-            />
-          ))}
-        </ul>
+        <LeadList
+          groups={foundGroups}
+          label="Leads"
+          total={r.seed_amount}
+          selectedLead={selectedLead}
+          onSelect={onSelectLead}
+          onClear={onClearLead}
+        />
       </section>
 
       {open.length > 0 && (
@@ -446,31 +570,22 @@ export function LeadsPanel({
           >
             <span>
               Not followed: {open.length} branch{open.length === 1 ? "" : "es"}
+              {openGroups.length < open.length && ` at ${openGroups.length} places`}
             </span>
             <span>
               <Btc sats={openTotal} /> <span className="muted small">{formatShare(openTotal, r.seed_amount)}</span>
             </span>
           </button>
           {showOpen && (
-            <ul
-              className="leads"
-              role="listbox"
-              aria-label="Branches not followed"
+            <LeadList
+              groups={openGroups}
+              label="Branches not followed"
+              total={r.seed_amount}
+              selectedLead={selectedLead}
+              onSelect={onSelectLead}
+              onClear={onClearLead}
               style={{ marginTop: 6 }}
-              onKeyDown={listKeys(onSelectLead, onClearLead)}
-            >
-              {open.map(({ lead, index }, k) => (
-                <LeadRow
-                  key={index}
-                  lead={lead}
-                  index={index}
-                  total={r.seed_amount}
-                  selected={selectedLead === index}
-                  tabbable={open.some((x) => x.index === selectedLead) ? selectedLead === index : k === 0}
-                  onSelect={onSelectLead}
-                />
-              ))}
-            </ul>
+            />
           )}
         </section>
       )}

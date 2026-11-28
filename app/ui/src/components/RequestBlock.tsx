@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { call } from "../api/client";
-import type { GraphNode, Lead, TraceView } from "../api/types";
+import type { GraphNode, LabelView, Lead, TraceView } from "../api/types";
 import { formatBtc, formatShare, formatUtc } from "../lib/format";
 import { categoryName, describeClaim } from "../lib/meaning";
 import { href } from "../lib/route";
@@ -68,8 +68,13 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
     const t = (d: Deposit) => d.time ?? Number.MAX_SAFE_INTEGER;
     return [...by.values()].sort((a, b) => t(a) - t(b) || b.traced - a.traced);
   }, [view, node.id, forward, lead]);
+  // Found by the sweep that spent this address (a deposit swept with others): the address
+  // itself is the deposit, and the lead's transaction is the service's sweep.
+  const later = forward && lead.txid && !deposits.some((d) => d.txid === lead.txid) ? lead.txid : null;
   /** Transfers into the endpoint that were sweeps (several inputs, all paid to it). */
   const [sweeps, setSweeps] = useState<Set<string>>(new Set());
+  /** Every label on the address (a sanctions entry and what the service does, say). */
+  const [labels, setLabels] = useState<LabelView[]>([]);
   const [onChain, setOnChain] = useState<Map<string, number>>(new Map());
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -84,6 +89,11 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
     setFailed(false);
     setCopied(false);
     setAll(false);
+    setLabels([]);
+    if (address)
+      call("label_lookup", { address })
+        .then((ls) => live && setLabels(ls))
+        .catch(() => {});
     if (address)
       for (const d of deposits.slice(0, MAX_LOOKUPS))
         call("btc_tx", { txid: d.txid })
@@ -94,15 +104,17 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
               : t.inputs.filter((i) => i.address === address).reduce((s, i) => s + i.value, 0);
             setOnChain((m) => new Map(m).set(d.txid, sum));
             // A sweep: an exchange gathering deposits into this wallet (several inputs, at
-            // least 90% of the value paid here).
+            // least 90% of the value paid here). Not when this address is itself the deposit
+            // the service swept (the lead's own transaction): what paid it is the customer.
             const out = t.outputs.filter((o) => o.spendable).reduce((s, o) => s + o.value, 0);
-            if (forward && t.inputs.length >= 2 && sum * 10 >= out * 9) setSweeps((x) => new Set(x).add(d.txid));
+            if (forward && !later && t.inputs.length >= 2 && sum * 10 >= out * 9)
+              setSweeps((x) => new Set(x).add(d.txid));
           })
           .catch(() => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [deposits, address, forward]);
+  }, [deposits, address, forward, later]);
   if (deposits.length === 0) return null;
 
   // Swept in: the customer's deposit was the address it was swept from, paid by the
@@ -129,7 +141,8 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
   const unknownOwner = lead.category === "unknown_service" || lead.category === null;
   const tracedTotal = deposits.reduce((s, d) => s + d.traced, 0);
   const single = deposits.length === 1 ? deposits[0]! : null;
-  const later = forward && lead.txid && !deposits.some((d) => d.txid === lead.txid) ? lead.txid : null;
+  const sanctions = labels.filter((l) => l.category === "sanctioned");
+  const sanctioned = lead.category === "sanctioned" || sanctions.length > 0;
   const paid = forward ? "Paid to" : "Paid from";
   const amountText = (d: Deposit) => {
     const c = onChain.get(d.txid);
@@ -144,6 +157,14 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
     `Trace: ${forward ? "forward" : "backward"} from ${r.seed} (${formatBtc(r.seed_amount, 8)} BTC)`,
     `Lead: ${lead.title}${lead.category ? ` (${categoryName(lead.category)})` : ""}`,
     ...(unknownOwner ? ["Owner: unknown (service detected by behaviour, not named): identify it before sending a request"] : []),
+    ...(sanctioned
+      ? [
+          `SANCTIONS: ${sanctions.map((l) => `${l.entity} (${l.pack}${l.source ? `, ${l.source}` : ""})`).join("; ") || "listed"}. Check legal and reporting obligations (e.g. OFAC blocking and reporting rules) with your legal or compliance team before acting.`,
+        ]
+      : []),
+    ...(labels.length > 0
+      ? [`Labels on this address: ${labels.map((l) => `${l.entity} (${l.category_name}, ${l.pack})`).join("; ")}`]
+      : []),
     `Basis: ${claim.kind}. ${claim.headline}`,
     ...claim.evidence.map((e) => `  - ${e}`),
     ...(claim.url ? [`Source: ${claim.url}${claim.asOf ? ` (as of ${claim.asOf})` : ""}`] : []),
@@ -159,7 +180,7 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
       : `Transactions (${deposits.length}, oldest first):`,
     ...(deposits.length === 1 ? [] : deposits.map((d) => `  - ${d.txid} (${formatUtc(d.time)}): ${amountText(d)}`)),
     `Traced total: ${formatBtc(tracedTotal, 8)} BTC, ${formatShare(tracedTotal, r.seed_amount)} of the traced amount`,
-    ...(later ? [`The service then moved the funds in transaction ${later}`] : []),
+    ...(later ? [`The service then moved (swept) the funds in transaction ${later}`] : []),
     `Shortest route (transactions from the start): ${lead.path.join(" -> ")}`,
     `Amounts follow the pro-rata rule: where funds were mixed, each output gets a share in proportion to value.`,
   ].join("\n");
@@ -177,6 +198,26 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
         <p className="callout small">
           Owner unknown: this service was detected by its behaviour, not named. Identify who runs it (labels, its other
           activity, a commercial or law-enforcement source) before sending a request.
+        </p>
+      )}
+      {sanctioned && (
+        <p className="callout small sanctions" role="note">
+          <strong>On a sanctions list</strong>
+          {sanctions.length > 0 && <>: {sanctions.map((l) => l.entity).join("; ")}</>}. Dealings with listed persons and
+          entities are restricted, and blocked funds may have to be reported (for example under OFAC rules). Check your
+          legal and reporting obligations with your legal or compliance team before contacting anyone. A sanctioned
+          service may also be shut down or seized, so records may have to come from the authority that holds them.
+        </p>
+      )}
+      {labels.length > 1 && (
+        <p className="small">
+          Labels on this address:{" "}
+          {labels.map((l, i) => (
+            <Fragment key={`${l.pack}-${l.entity}`}>
+              {i > 0 && "; "}
+              {l.entity} <span className="muted">({l.category_name}, {l.pack})</span>
+            </Fragment>
+          ))}
         </p>
       )}
       <div className="request-actions">
@@ -267,7 +308,7 @@ export function RequestBlock({ view, node, lead }: { view: TraceView; node: Grap
         )}
         {later && (
           <>
-            <dt>Then moved in</dt>
+            <dt>Then moved (swept) in</dt>
             <dd>
               <Id value={later} short href={href({ page: "tx", txid: later })} />
             </dd>

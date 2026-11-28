@@ -298,7 +298,7 @@ impl AppService {
             continued_from: req
                 .continued_from
                 .as_deref()
-                .map(normalize_seed)
+                .map(normalize_trail)
                 .transpose()?,
             ..defaults
         };
@@ -388,6 +388,22 @@ impl AppService {
 
 /// A trace seed as written in reports ("txid", "txid:vout" or "txid → address"), checked and
 /// normalised so only a real seed is recorded as the trace a continuation came from.
+/// Continuations keep the chain of seeds back to the first trace ("first > … > previous").
+/// Past this many, the first and the latest are kept.
+const MAX_TRAIL: usize = 12;
+
+/// A chain of trace seeds separated by " > ", each normalised.
+fn normalize_trail(text: &str) -> Result<String> {
+    let mut parts: Vec<String> = text
+        .split(" > ")
+        .map(normalize_seed)
+        .collect::<Result<_>>()?;
+    if parts.len() > MAX_TRAIL {
+        parts.drain(1..parts.len() - (MAX_TRAIL - 1));
+    }
+    Ok(parts.join(" > "))
+}
+
 fn normalize_seed(text: &str) -> Result<String> {
     let (tx, address) = match text.split_once('→') {
         Some((tx, address)) => (tx.trim(), Some(address.trim())),
@@ -621,6 +637,21 @@ mod tests {
             c.report.config.continued_from,
             Some(format!("{} → 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", txid(7)))
         );
+        // A chain back to the first trace is kept, each seed checked; very long chains keep
+        // the first and the latest.
+        assert_eq!(
+            normalize_trail(&format!("{}:1 > {}", txid(5).to_uppercase(), txid(7))).unwrap(),
+            format!("{}:1 > {}", txid(5), txid(7))
+        );
+        assert!(normalize_trail(&format!("{} > nope", txid(5))).is_err());
+        let long = (0..20)
+            .map(|i| format!("{}:{i}", txid(5)))
+            .collect::<Vec<_>>();
+        let kept = normalize_trail(&long.join(" > ")).unwrap();
+        let kept: Vec<&str> = kept.split(" > ").collect();
+        assert_eq!(kept.len(), MAX_TRAIL);
+        assert_eq!(kept[0], long[0]);
+        assert_eq!(kept[MAX_TRAIL - 1], long[19]);
         let bad = s
             .btc_trace(
                 TraceRequest {

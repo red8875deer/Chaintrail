@@ -176,7 +176,8 @@ pub struct TraceRequest {
     #[serde(default)]
     pub mixed_in: Option<String>,
     /// Continue an earlier trace: that trace's seed ("txid", "txid:vout" or
-    /// "txid → address"), recorded in the report's settings.
+    /// "txid → address"), recorded in the report's settings. A continuation of a
+    /// continuation gives the whole chain from the first trace, " > " between seeds.
     #[serde(default)]
     pub continued_from: Option<String>,
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { href, parseRoute, sameTrace } from "./route";
+import { continuationTrail, href, paramsForSeed, parseRoute, sameTrace } from "./route";
 
 const T = "fc78327d4e46dac01dc313067b1ac7f274cdb3a07ea9f28f6f71473145f1b264";
 
@@ -22,5 +22,22 @@ describe("trace links", () => {
     expect(sameTrace(base, { ...base, vout: 1 })).toBe(false);
     expect(sameTrace(base, { ...base, direction: "backward" })).toBe(false);
     expect(sameTrace(base, { ...base, maxHops: 12 })).toBe(false);
+  });
+});
+
+describe("continuations keep the whole trail", () => {
+  it("adds the current seed to the chain it continued", () => {
+    expect(continuationTrail({ seed: `${T}:1`, config: { continued_from: null } })).toBe(`${T}:1`);
+    expect(continuationTrail({ seed: `${T}:2`, config: { continued_from: `${T}:1` } })).toBe(`${T}:1 > ${T}:2`);
+  });
+
+  it("starts over from a seed as the report writes it", () => {
+    expect(paramsForSeed(`${T}:3`, "forward")).toMatchObject({ txid: T, vout: 3, direction: "forward", run: true });
+    expect(paramsForSeed(`${T} → 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2`, "backward")).toMatchObject({
+      txid: T,
+      to: "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2",
+      direction: "backward",
+    });
+    expect(paramsForSeed("nope", "forward")).toBeNull();
   });
 });

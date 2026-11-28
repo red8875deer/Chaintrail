@@ -8,7 +8,7 @@ import { DetailsPanel } from "../components/DetailsPanel";
 import { type GraphControls, GraphCanvas, type Selection } from "../components/GraphCanvas";
 import { LeadsPanel } from "../components/LeadsPanel";
 import { Legend } from "../components/Legend";
-import { exportCsv, exportJson, exportPng } from "../lib/export";
+import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
 import { extractId, formatBtc, formatElapsed, formatInt, looksLikeAddress, parseBtc, shortSeed } from "../lib/format";
 import {
   buildDisplay,
@@ -21,7 +21,15 @@ import {
   nodeForLead,
   routeToNode,
 } from "../lib/graph";
-import { DEFAULT_MAX_HOPS, DEFAULT_MAX_TXS, type TraceParams, href, parseRoute, sameTrace } from "../lib/route";
+import {
+  DEFAULT_MAX_HOPS,
+  DEFAULT_MAX_TXS,
+  type TraceParams,
+  href,
+  paramsForSeed,
+  parseRoute,
+  sameTrace,
+} from "../lib/route";
 
 /** Traces opened in this window, newest last: Back and Forward reopen them at once. */
 const recent = new Map<string, View>();
@@ -58,9 +66,29 @@ interface FormState {
   /** Continuing an earlier trace: its share of the seed (sats) and earlier mixing. */
   share?: number;
   mixed?: string;
-  /** The earlier trace's seed, for the record. */
+  /** The earlier traces' seeds, first to latest (" > " between), for the record. */
   from?: string;
+  /** Limits came with a link (an example, a shared trace): a new transaction id starts
+   * from the defaults again instead of quietly keeping them. */
+  linkLimits?: boolean;
 }
+
+/** Limits that differ from the defaults, in words ("max hops 3"). */
+function customLimits(f: FormState): string[] {
+  const out: string[] = [];
+  if (f.maxHops.trim() && f.maxHops.trim() !== String(DEFAULT_MAX_HOPS)) out.push(`max hops ${f.maxHops.trim()}`);
+  if (f.maxTxs.trim() && f.maxTxs.trim() !== String(DEFAULT_MAX_TXS)) out.push(`max transactions ${f.maxTxs.trim()}`);
+  if (f.minBtc.trim()) out.push(`branches under ${f.minBtc.trim()} BTC ignored`);
+  if (!f.checkAddresses) out.push("address checks off");
+  return out;
+}
+
+const DEFAULT_LIMITS = {
+  maxHops: String(DEFAULT_MAX_HOPS),
+  maxTxs: String(DEFAULT_MAX_TXS),
+  minBtc: "",
+  checkAddresses: true,
+};
 
 function fromParams(p: TraceParams | null): FormState {
   return {
@@ -75,6 +103,12 @@ function fromParams(p: TraceParams | null): FormState {
     share: p?.share,
     mixed: p?.mixed,
     from: p?.from,
+    linkLimits:
+      p !== null &&
+      ((p.maxHops ?? DEFAULT_MAX_HOPS) !== DEFAULT_MAX_HOPS ||
+        (p.maxTxs ?? DEFAULT_MAX_TXS) !== DEFAULT_MAX_TXS ||
+        !!p.minBtc ||
+        p.checkAddresses === false),
   };
 }
 
@@ -121,8 +155,16 @@ export function TraceView({ params }: { params: TraceParams | null }) {
   const [form, setForm] = useState<FormState>(() => fromParams(params));
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<unknown>(null);
+  /** A problem with what was typed: shown under the form, the results stay as they were. */
+  const [formError, setFormError] = useState("");
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<TraceProgress | null>(null);
+  /** The budget of the trace running now, for the progress line. */
+  const [runningTxs, setRunningTxs] = useState(DEFAULT_MAX_TXS);
+  /** Where the last export went ("Saved to …"). */
+  const [saved, setSaved] = useState("");
+  /** The details of the selection take the whole side panel (the list is hidden). */
+  const [detailsFull, setDetailsFull] = useState(false);
   const [started, setStarted] = useState(0);
   const [now, setNow] = useState(0);
   const [selectedLead, setSelectedLead] = useState<number | null>(null);
@@ -175,9 +217,10 @@ export function TraceView({ params }: { params: TraceParams | null }) {
   const run = useCallback(async (f: FormState, fresh = false) => {
     const req = toRequest(f);
     if (typeof req === "string") {
-      setError(new Error(req));
+      setFormError(req);
       return;
     }
+    setFormError("");
     // Every trace gets its own history entry and a link that reproduces it: Back and
     // Forward re-open earlier traces (instantly, from the local cache), and reloading or
     // sharing the link shows the same results.
@@ -214,6 +257,8 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     setSelectedLead(null);
     setSelection(null);
     setStarted(Date.now());
+    setRunningTxs(req.max_txs ?? DEFAULT_MAX_TXS);
+    setSaved("");
     // A trace still running from before is stopped: its result would be thrown away.
     stopRef.current?.();
     stopRef.current = null;
@@ -229,8 +274,9 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       if (id !== runId.current) return;
       const stopped = v.report.leads.some((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === "stopped");
       recent.delete(key);
-      // A stopped trace is partial: shown, but not kept for reopening.
-      if (!stopped) recent.set(key, v);
+      // A partial trace (stopped, or branches lost to data errors) is shown but not kept for
+      // reopening: Back or reload traces it again.
+      if (partialNotes(v).length === 0) recent.set(key, v);
       if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value!);
       setView(v);
       setNoteClosed(false);
@@ -282,8 +328,10 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     if (params?.run) {
       void run(f);
     } else if (!params) {
-      // A fresh trace page: drop the previous result and any trace still running.
+      // A fresh trace page: drop the previous result and stop any trace still running.
       runId.current += 1;
+      stopRef.current?.();
+      stopRef.current = null;
       setRunning(false);
       setView(null);
       setError(null);
@@ -310,12 +358,39 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     e.preventDefault();
     void run(form, true);
   };
-  // Changing what is traced ends a continuation: its share belongs to that seed only.
-  const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
+  // Changing what is traced ends a continuation: its share belongs to that seed only. A new
+  // transaction id also drops limits that came with a link (an example's 3 hops).
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    setFormError("");
     setForm((f) => {
       const seedChanged = k === "txid" || k === "vout" || k === "to" || k === "direction";
-      return { ...f, [k]: v, ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined } : {}) };
+      const limit = k === "maxHops" || k === "maxTxs" || k === "minBtc" || k === "checkAddresses";
+      const reset = k === "txid" && f.linkLimits && extractId(String(v)) !== extractId(f.txid);
+      return {
+        ...f,
+        ...(reset ? { ...DEFAULT_LIMITS, linkLimits: false } : {}),
+        [k]: v,
+        ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined } : {}),
+        ...(limit ? { linkLimits: false } : {}),
+      };
     });
+  };
+  const custom = customLimits(form);
+  const partial = view ? partialNotes(view) : [];
+  const trail = form.from ? form.from.split(" > ") : [];
+  const firstTrace = trail.length > 1 ? paramsForSeed(trail[0]!, form.direction) : null;
+  const elapsed = (now - started) / 1000;
+  const pace =
+    progress && elapsed >= 5 && progress.txs_examined >= 5 ? progress.txs_examined / elapsed : null;
+  const left = pace && progress ? Math.max(0, runningTxs - progress.txs_examined) / pace : null;
+  const exporting = (p: Promise<string> | null) => {
+    if (!p) {
+      setSaved("There is no graph to save at the current setting.");
+      return;
+    }
+    setSaved("Saving…");
+    p.then(setSaved, (e: unknown) => setSaved(`Not saved: ${e instanceof Error ? e.message : String(e)}`));
+  };
 
   // What is drawn: small flows hidden, small branches grouped. The main route to every lead
   // selected so far is revealed and stays revealed, so selecting leads does not reshuffle
@@ -484,10 +559,44 @@ export function TraceView({ params }: { params: TraceParams | null }) {
         <button type="submit" className="btn primary" disabled={running}>
           {running ? "Tracing…" : "Trace"}
         </button>
+        {custom.length > 0 && (
+          <p className="custom-limits small" role="note">
+            Not the default limits: {custom.join(", ")}.{" "}
+            <button
+              type="button"
+              className="btn subtle"
+              disabled={running}
+              onClick={() => setForm((f) => ({ ...f, ...DEFAULT_LIMITS, linkLimits: false }))}
+            >
+              Use the defaults
+            </button>
+          </p>
+        )}
         {form.share !== undefined && (
           <p className="continuation" role="note">
-            Continuing {form.from ? <>the trace from <span className="mono">{shortSeed(form.from)}</span></> : "an earlier trace"}:
-            following only <Btc sats={form.share} /> of this output, the share that came from it
+            Continuing{" "}
+            {trail.length > 0 ? (
+              <>
+                the trace from <span className="mono">{shortSeed(trail[trail.length - 1]!)}</span>
+                {trail.length > 1 && (
+                  <>
+                    {" "}
+                    (step {trail.length} of a trail that started at{" "}
+                    {firstTrace ? (
+                      <a className="mono" href={href({ page: "trace", params: firstTrace })}>
+                        {shortSeed(trail[0]!)}
+                      </a>
+                    ) : (
+                      <span className="mono">{shortSeed(trail[0]!)}</span>
+                    )}
+                    )
+                  </>
+                )}
+              </>
+            ) : (
+              "an earlier trace"
+            )}
+            : following only <Btc sats={form.share} /> of this output, the share that came from it
             {form.mixed ? " (already mixed with other funds, so amounts are pro-rata shares)" : ""}.{" "}
             <button
               type="button"
@@ -524,12 +633,24 @@ export function TraceView({ params }: { params: TraceParams | null }) {
             </label>
           </div>
         </details>
+        {formError && (
+          <p className="form-error" role="alert">
+            {formError}
+          </p>
+        )}
       </form>
 
       <div className="board">
         <div className="canvas-wrap">
           {view && !running && (
             <>
+              {partial.length > 0 && (
+                <div className="partial-banner" role="alert">
+                  {partial.map((t) => (
+                    <p key={t}>{t}</p>
+                  ))}
+                </div>
+              )}
               {display && !noteClosed && (display.hidden > 0 || display.unlinked > 0 || display.groups.size > 0) && (
                 <div className="view-note" role="status">
                   <p>
@@ -665,9 +786,18 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                 <strong>Following the funds… {formatElapsed(now - started)}</strong>
                 <span className="muted small">
                   {progress
-                    ? `${plural(progress.txs_examined, "transaction")} examined, ${plural(progress.pending, "branch", "branches")} queued, ${plural(progress.leads, "lead")} so far`
+                    ? `${plural(progress.txs_examined, "transaction")} examined (budget ${formatInt(runningTxs)}; peel-chain steps are extra), ${plural(progress.pending, "branch", "branches")} queued, ${plural(progress.leads, "lead")} so far`
                     : "Starting… Transactions are kept on this computer once fetched, so repeat traces are much faster."}
                 </span>
+                {pace !== null && (
+                  <span className="muted small">
+                    {pace.toFixed(1)} transactions a second
+                    {left !== null && left > 0
+                      ? `; at most about ${formatElapsed(left * 1000)} left at this pace (it often ends sooner)`
+                      : ""}
+                    .
+                  </span>
+                )}
                 <button type="button" className="btn" onClick={() => stopRef.current?.()} disabled={!stopRef.current}>
                   Stop and show what was found
                 </button>
@@ -676,24 +806,46 @@ export function TraceView({ params }: { params: TraceParams | null }) {
           )}
         </div>
 
-        <aside className="side" aria-label="Results">
+        <aside className={`side${detailsFull ? " details-full" : ""}`} aria-label="Results">
+          {/* The selection's details and the list scroll separately: nothing is drawn under
+              the details, and the details can take the whole panel. */}
+          {view && !running && (
+            <div className="side-details">
+              <button
+                type="button"
+                className="linklike small details-size"
+                aria-pressed={detailsFull}
+                onClick={() => setDetailsFull((f) => !f)}
+              >
+                {detailsFull ? "Show the list of leads again" : "Details at full height"}
+              </button>
+              <DetailsPanel
+                view={view}
+                display={display}
+                onExpand={expand}
+                selection={selection}
+                selectedLead={selection ? null : selectedLead}
+                onClose={() => {
+                  setSelection(null);
+                  setSelectedLead(null);
+                  setDetailsFull(false);
+                  // Keep keyboard users in place: back to the graph.
+                  document.querySelector<HTMLElement>(".canvas")?.focus();
+                }}
+              />
+            </div>
+          )}
           <div className="side-scroll" tabIndex={-1}>
             {view && !running ? (
               <>
                 {error ? <ErrorBox error={error} /> : null}
-                <DetailsPanel
-                  view={view}
-                  display={display}
-                  onExpand={expand}
-                  selection={selection}
-                  selectedLead={selection ? null : selectedLead}
-                  onClose={() => {
-                    setSelection(null);
-                    setSelectedLead(null);
-                    // Keep keyboard users in place: back to the graph.
-                    document.querySelector<HTMLElement>(".canvas")?.focus();
-                  }}
-                />
+                {partial.length > 0 && (
+                  <div className="partial-banner" role="note">
+                    {partial.map((t) => (
+                      <p key={t}>{t}</p>
+                    ))}
+                  </div>
+                )}
                 <LeadsPanel
                   view={view}
                   selectedLead={selectedLead}
@@ -710,10 +862,10 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                   before acting on it.
                 </div>
                 <div className="actions">
-                  <button type="button" className="btn" onClick={() => exportJson(view)}>
+                  <button type="button" className="btn" onClick={() => exporting(exportJson(view))}>
                     Save report (JSON)
                   </button>
-                  <button type="button" className="btn" onClick={() => exportCsv(view)}>
+                  <button type="button" className="btn" onClick={() => exporting(exportCsv(view))}>
                     Save leads (CSV)
                   </button>
                   <button
@@ -722,14 +874,19 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                     onClick={() => {
                       const png = controls.current?.png() ?? "";
                       const note = display
-                        ? `Drawn: ${display.shown} of ${display.total} addresses${display.hidden > 0 ? `; ${display.hidden} with flows under ${(hideBp / 100).toFixed(hideBp % 100 ? 1 : 0)}% of the traced amount hidden` : ""}${display.groups.size > 0 ? "; smaller branches grouped and runs of addresses collapsed" : ""}. Amounts on lines are BTC.${selectedLead !== null && view.report.leads[selectedLead] ? ` Highlighted: the route to "${view.report.leads[selectedLead]!.title}".` : ""} Every lead is in the CSV and JSON exports.`
+                        ? `Drawn: ${display.shown} of ${display.total} addresses${display.hidden > 0 ? `; ${display.hidden} with flows under ${(hideBp / 100).toFixed(hideBp % 100 ? 1 : 0)}% of the traced amount hidden` : ""}${display.groups.size > 0 ? "; smaller branches grouped and runs of addresses collapsed" : ""}. Amounts on lines are BTC. Every lead is in the CSV and JSON exports.`
                         : "";
-                      if (!exportPng(view, png, note)) window.alert("There is no graph to save at the current setting.");
+                      exporting(exportPng(view, png, note));
                     }}
                   >
                     Save graph (PNG)
                   </button>
                 </div>
+                {saved && (
+                  <p className="small saved-note" role="status">
+                    {saved}
+                  </p>
+                )}
               </>
             ) : (
               <p className="muted small">Results appear here: where the funds went, how much, and how sure we are.</p>

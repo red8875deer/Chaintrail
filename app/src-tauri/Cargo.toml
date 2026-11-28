@@ -22,6 +22,7 @@ ct-trace = { path = "../../crates/ct-trace" }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 ct-store = { version = "0.1.0", path = "../../crates/ct-store" }
 tracing = "0.1.44"
+tauri-plugin-dialog = "2"
 
 [profile.release]
 lto = "thin"

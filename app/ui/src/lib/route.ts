@@ -101,6 +101,28 @@ export function href(route: Route): string {
   }
 }
 
+/**
+ * The record a continuation carries: the chain of seeds from the first trace to the one it
+ * continues ("first > … > previous").
+ */
+export function continuationTrail(report: { seed: string; config: { continued_from?: string | null } }): string {
+  return report.config.continued_from ? `${report.config.continued_from} > ${report.seed}` : report.seed;
+}
+
+/** Trace parameters that start over from a seed as the report writes it. */
+export function paramsForSeed(seed: string, direction: Direction): TraceParams | null {
+  const [tx = "", to] = seed.split(" → ");
+  const [txid = "", vout] = tx.split(":");
+  if (!/^[0-9a-f]{64}$/i.test(txid)) return null;
+  return {
+    txid,
+    vout: vout !== undefined && /^\d+$/.test(vout) ? Number(vout) : undefined,
+    to: to || undefined,
+    direction,
+    run: true,
+  };
+}
+
 /** Trace limits used when a link does not give them. */
 export const DEFAULT_MAX_HOPS = 8;
 export const DEFAULT_MAX_TXS = 100;
