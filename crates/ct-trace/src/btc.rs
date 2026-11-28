@@ -238,6 +238,8 @@ pub async fn trace_bitcoin(
                     address,
                     amount: *traced,
                     hop: 0,
+                    depth: 0,
+                    on_chain: false,
                     time: block_time(&seed_tx),
                     path: vec![seed_tx.txid.clone()],
                     mixed_at: carried_mixing.clone(),
@@ -367,6 +369,12 @@ struct Coin {
     address: Option<Address>,
     amount: u64,
     hop: u32,
+    /// Hops that count toward `max_hops`: peel-chain steps along the change do not (a
+    /// peel chain is one flow, however long).
+    depth: u32,
+    /// The change of a peel-chain step: where it goes is fetched outside the transaction
+    /// budget (up to `MAX_CHAIN_TXS`).
+    on_chain: bool,
     time: Option<u64>,
     path: Vec<String>,
     /// First transaction where the traced funds reaching this coin were mixed with others.
@@ -466,6 +474,17 @@ pub const ADDRESS_CHECKS_PER_TX: u32 = 3;
 /// A payout is "newly mined coins" at High only when the sampled (coinbase) inputs hold at
 /// least this share of its input value; otherwise Medium.
 pub const MINED_HIGH_COVERAGE_PCT: u64 = 50;
+
+/// A consolidation paying a multiple of this (0.01 BTC) plus change pays a chosen amount:
+/// a service sweeping deposits moves everything, less the fee.
+pub const CHOSEN_AMOUNT_UNIT: u64 = 1_000_000;
+/// Peel-chain steps along the change are followed outside the transaction budget, up to
+/// this many per trace: a long chain must not use the budget meant for the payments that
+/// peel off it (the cash-out points).
+pub const MAX_CHAIN_TXS: u32 = 250;
+/// With a chosen amount, at least this many of the sampled inputs funded by one address
+/// (and at least 60% of them) mean one owner regathering coins it spread out: followed.
+pub const REGATHER_MIN_FUNDED: usize = 3;
 
 /// A non-coinbase transaction whose outputs exceed its inputs: the data is wrong.
 fn inconsistent(tx: &UtxoTx) -> bool {
@@ -652,7 +671,18 @@ impl<'a> Tracer<'a> {
     }
 
     fn budget_left(&self, txid: &str) -> bool {
-        self.txs.contains_key(txid) || (self.txs.len() as u32) < self.config.max_txs
+        self.txs.contains_key(txid) || self.budget_used() < self.config.max_txs
+    }
+
+    /// Transactions fetched under the budget (not peel-chain steps).
+    fn budget_used(&self) -> u32 {
+        (self.txs.len() as u32).saturating_sub(self.stats.chain_txs)
+    }
+
+    /// Whether where a coin went can be fetched outside the budget: it continues a peel chain
+    /// and the chain allowance is not used up.
+    fn chain_step(&self, coin: &Coin, txid: &str) -> bool {
+        coin.on_chain && !self.txs.contains_key(txid) && self.stats.chain_txs < MAX_CHAIN_TXS
     }
 
     async fn outspend(&mut self, txid: &str, vout: u32) -> Result<OutputSpend, ProviderError> {
@@ -875,22 +905,89 @@ impl<'a> Tracer<'a> {
                 )),
             );
         }
+        if matches!(shape, TxShape::Consolidation { .. })
+            && let Some(note) = self.regathered(tx, shape).await
+        {
+            return (None, Some(note));
+        }
         (Some(conf), None)
     }
 
-    /// Whether a label is strong enough, and of an endpoint category, to stop the trace.
-    /// A perpetrator's or a person's labelled address among the inputs: by common-input
-    /// ownership the transaction is that wallet's own (a sweep of victims' payments, say),
-    /// not a service.
-    fn perpetrator_input(&self, tx: &UtxoTx) -> Option<Label> {
-        tx.inputs
+    /// Perpetrators' or persons' labelled addresses among the inputs: the strongest such
+    /// label, how many distinct input addresses carry one, and how many there are. When they
+    /// are at least half, the transaction is that wallet's own (a sweep of victims'
+    /// payments, say), not a service; a few among many are customers' deposits at a service
+    /// (OFAC lists persons' exchange deposit addresses too).
+    fn perpetrator_inputs(&self, tx: &UtxoTx) -> Option<(Label, usize, usize)> {
+        let addrs = tx.input_addresses();
+        let labelled: Vec<Label> = addrs
             .iter()
-            .filter_map(|i| i.address.as_ref())
             .filter_map(|a| self.labels.lookup(a))
-            .find(|l| {
+            .filter(|l| {
                 (!l.category.is_endpoint() || sanctioned_individual(l))
                     && l.claim.confidence() >= self.config.stop_confidence
             })
+            .collect();
+        let n = labelled.len();
+        let best = labelled.into_iter().max_by_key(|l| l.claim.confidence())?;
+        Some((best, n, addrs.len()))
+    }
+
+    /// One owner regathering coins it spread out (seen in the 2018 Lazarus laundering: 79
+    /// addresses, each funded by one withdrawal from the same wallet, paying exactly
+    /// 3,800 BTC plus change): a consolidation paying a chosen amount with change whose
+    /// sampled inputs were mostly funded by one address. Returns the note.
+    async fn regathered(&mut self, tx: &UtxoTx, shape: &TxShape) -> Option<String> {
+        let outputs: Vec<_> = tx
+            .outputs
+            .iter()
+            .filter(|o| o.script_type.is_spendable())
+            .collect();
+        if outputs.len() != 2 {
+            return None;
+        }
+        let round: Vec<_> = outputs
+            .iter()
+            .filter(|o| o.value > 0 && o.value % CHOSEN_AMOUNT_UNIT == 0)
+            .collect();
+        let [paid] = round.as_slice() else {
+            return None;
+        };
+        let own: HashSet<&Address> = tx.input_addresses().into_iter().collect();
+        let mut inputs: Vec<_> = tx.inputs.iter().filter(|i| i.prev_txid.is_some()).collect();
+        inputs.sort_by_key(|i| std::cmp::Reverse(i.value));
+        let mut prevs: Vec<String> = Vec::new();
+        for i in inputs {
+            let p = i.prev_txid.clone().expect("filtered");
+            if !prevs.contains(&p) {
+                prevs.push(p);
+            }
+            if prevs.len() == SAMPLE_INPUTS {
+                break;
+            }
+        }
+        let mut funders: HashMap<Address, usize> = HashMap::new();
+        let mut sampled = 0;
+        for p in &prevs {
+            let prev = self.sample_tx(p).await?;
+            sampled += 1;
+            for a in prev.input_addresses() {
+                if !own.contains(a) {
+                    *funders.entry(a.clone()).or_default() += 1;
+                }
+            }
+        }
+        let (funder, n) = funders
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))?;
+        if n < REGATHER_MIN_FUNDED || n * 10 < sampled * 6 {
+            return None;
+        }
+        let amount = ct_core::Amount::new(paid.value as u128, 8);
+        Some(format!(
+            "{}; it pays a chosen amount ({amount} BTC) plus change, and {n} of {sampled} sampled inputs were funded by one address ({funder}): likely one owner gathering coins it had spread out, not a service sweeping deposits (a sweep moves everything, less the fee); followed. If it is a service paying out, the {amount} BTC went to its customer",
+            shape.describe()
+        ))
     }
 
     /// Whether a transaction is a service, decided once for all its traced inputs. Exempt
@@ -911,18 +1008,41 @@ impl<'a> Tracer<'a> {
                     .as_ref()
                     .is_some_and(|a| self.start_addresses.contains(a))
             });
+        let labelled = self.perpetrator_inputs(tx);
+        // A person's listed address swept with 20 or more others (a few among many): their
+        // account at a service, even below the usual 50 addresses.
+        let raised;
+        let shape = match (shape, &labelled) {
+            (
+                TxShape::Consolidation {
+                    distinct_inputs,
+                    confidence: Confidence::Low,
+                    recipients,
+                },
+                Some((l, n, d)),
+            ) if !start && sanctioned_individual(l) && n * 2 < *d => {
+                raised = TxShape::Consolidation {
+                    distinct_inputs: *distinct_inputs,
+                    confidence: Confidence::Medium,
+                    recipients: *recipients,
+                };
+                &raised
+            }
+            _ => shape,
+        };
         self.sample_failed = None;
         let mut v = at_start(start, self.service_shape(tx, shape).await, shape);
         if let Some(stop) = self.sample_failed.take() {
             return Err(stop);
         }
         if v.0.is_some()
-            && let Some(l) = self.perpetrator_input(tx)
+            && let Some((l, n, d)) = labelled
+            && n * 2 >= d
         {
             v = (
                 None,
                 Some(format!(
-                    "{}: an input is {} ({}), so this is that wallet's own transaction, not a service; followed",
+                    "{}: {n} of its {d} input addresses are labelled {} ({}), so this is that wallet's own transaction, not a service; followed",
                     shape.describe(),
                     l.entity,
                     l.category.as_str()
@@ -1170,18 +1290,19 @@ impl<'a> Tracer<'a> {
         let mut pending: Queue<Coin> = Queue::new(|c| c.amount);
         // Fewest hops seen for each coin, with that route: a coin reached again by a longer
         // route keeps its shortest one (hops and path always agree).
-        let mut best: HashMap<String, (u32, Vec<String>)> = HashMap::new();
+        let mut best: HashMap<String, (u32, u32, Vec<String>)> = HashMap::new();
         let push = |pending: &mut Queue<Coin>,
-                    best: &mut HashMap<String, (u32, Vec<String>)>,
+                    best: &mut HashMap<String, (u32, u32, Vec<String>)>,
                     mut c: Coin| {
             let key = format!("{}:{}", c.txid, c.vout);
             match best.get(&key) {
-                Some((h, p)) if *h <= c.hop => {
+                Some((h, d, p)) if *h <= c.hop => {
                     c.hop = *h;
+                    c.depth = *d;
                     c.path = p.clone();
                 }
                 _ => {
-                    best.insert(key.clone(), (c.hop, c.path.clone()));
+                    best.insert(key.clone(), (c.hop, c.depth, c.path.clone()));
                 }
             }
             match pending.get_mut(&key) {
@@ -1192,6 +1313,7 @@ impl<'a> Tracer<'a> {
                     }
                     if c.hop < e.hop {
                         e.hop = c.hop;
+                        e.depth = c.depth;
                         e.path = c.path;
                     }
                     pending.requeue(&key);
@@ -1258,7 +1380,9 @@ impl<'a> Tracer<'a> {
                 // Budget used up: no more requests for this coin unless where it went is
                 // already known; labels and earlier checks still apply. A coin at the hop
                 // limit is not followed either way: it is reported as that, not as budget.
-                if (self.txs.len() as u32) >= self.config.max_txs && coin.hop < self.config.max_hops
+                if self.budget_used() >= self.config.max_txs
+                    && coin.depth < self.config.max_hops
+                    && !(coin.on_chain && self.stats.chain_txs < MAX_CHAIN_TXS)
                 {
                     let known = self
                         .spends
@@ -1407,12 +1531,13 @@ impl<'a> Tracer<'a> {
                     );
                     continue;
                 };
-                if coin.hop >= self.config.max_hops {
+                if coin.depth >= self.config.max_hops {
                     // Decided at the end: a shorter route to this coin may still turn up.
                     deferred.push(coin);
                     continue;
                 }
-                if !self.budget_left(&spending_txid) {
+                let chain_step = self.chain_step(&coin, &spending_txid);
+                if !chain_step && !self.budget_left(&spending_txid) {
                     self.unexplored(
                         StopReason::Budget,
                         coin.address.clone(),
@@ -1426,6 +1551,10 @@ impl<'a> Tracer<'a> {
                     continue;
                 }
                 let stx = match self.tx(&spending_txid).await {
+                    Ok(t) if chain_step => {
+                        self.stats.chain_txs += 1;
+                        t
+                    }
                     Ok(t) => t,
                     Err(e) => {
                         self.unexplored(
@@ -1535,6 +1664,8 @@ impl<'a> Tracer<'a> {
                                 address: out.address.clone(),
                                 amount: change,
                                 hop,
+                                depth: coin.depth + 1,
+                                on_chain: false,
                                 time,
                                 path: path.clone(),
                                 mixed_at: after,
@@ -1597,17 +1728,42 @@ impl<'a> Tracer<'a> {
                         }
                     };
                 if let Some(conf) = service {
+                    // The deposit address itself may be listed (a sanctioned person's or a
+                    // perpetrator's account at the service): the lead says whose it is.
+                    let holder = coin
+                        .address
+                        .as_ref()
+                        .and_then(|a| self.labels.lookup(a))
+                        .filter(|l| {
+                            (!l.category.is_endpoint() || sanctioned_individual(l))
+                                && l.claim.confidence() >= self.config.stop_confidence
+                        });
                     let what = match &shape {
                         TxShape::Consolidation {
                             distinct_inputs, ..
                         } => format!(
-                            "deposit swept together with {} other addresses",
+                            "deposit{} swept together with {} other addresses",
+                            holder
+                                .as_ref()
+                                .map(|l| format!(" of {}", label_title(l)))
+                                .unwrap_or_default(),
                             distinct_inputs.saturating_sub(1)
                         ),
                         _ => format!("wallet paid out in a {}", shape.describe()),
                     };
+                    let holder_evidence = holder.map(|l| {
+                        let e = format!(
+                            "the deposit address {} is listed as {}: {}",
+                            l.address,
+                            label_title(&l),
+                            label_evidence(&l)
+                        );
+                        self.saw_label(l);
+                        e
+                    });
                     let consolidation = matches!(shape, TxShape::Consolidation { .. });
-                    let (title, category, claim) = match self.name_service(&stx, consolidation) {
+                    let (title, category, mut claim) = match self.name_service(&stx, consolidation)
+                    {
                         Some(n) => {
                             let mut evidence = vec![shape.describe()];
                             evidence.extend(n.evidence);
@@ -1632,6 +1788,11 @@ impl<'a> Tracer<'a> {
                             },
                         ),
                     };
+                    if let (Some(e), Claim::Inference { evidence, .. }) =
+                        (holder_evidence, &mut claim)
+                    {
+                        evidence.push(e);
+                    }
                     self.add_lead(
                         LeadKind::Endpoint,
                         title,
@@ -1729,6 +1890,7 @@ impl<'a> Tracer<'a> {
                         }
                         _ => FlowRole::Payment,
                     };
+                    let along_chain = matches!(role, FlowRole::Change { .. });
                     self.flows.push(Flow {
                         txid: stx.txid.clone(),
                         hop,
@@ -1752,6 +1914,8 @@ impl<'a> Tracer<'a> {
                             address: o.address.clone(),
                             amount: share,
                             hop,
+                            depth: coin.depth + u32::from(!(peel && along_chain)),
+                            on_chain: peel && along_chain,
                             time,
                             path: path.clone(),
                             mixed_at: mixed_at.clone(),
@@ -1804,7 +1968,10 @@ impl<'a> Tracer<'a> {
             let mut again = false;
             for c in std::mem::take(&mut deferred) {
                 let key = format!("{}:{}", c.txid, c.vout);
-                if best.get(&key).is_some_and(|(h, _)| *h < c.hop) {
+                if best
+                    .get(&key)
+                    .is_some_and(|(h, d, _)| *h < c.hop && *d < self.config.max_hops)
+                {
                     push(&mut pending, &mut best, c);
                     again = true;
                 } else {
@@ -2158,9 +2325,10 @@ impl<'a> Tracer<'a> {
                 }
                 let at_start_consolidation =
                     src.hop == 0 && matches!(shape, TxShape::Consolidation { .. });
-                // A perpetrator's labelled address among the inputs: their own wallet.
+                // Perpetrators' labelled addresses as at least half the inputs: their own
+                // wallet (a few among many are customers of a service).
                 let perpetrator = if verdict.0.is_some() && !at_start_consolidation {
-                    self.perpetrator_input(&tx)
+                    self.perpetrator_inputs(&tx).filter(|(_, n, d)| n * 2 >= *d)
                 } else {
                     None
                 };
@@ -2174,9 +2342,9 @@ impl<'a> Tracer<'a> {
                             ))
                         }),
                     ),
-                    ((Some(_), _), Some(l)) => {
+                    ((Some(_), _), Some((l, n, d))) => {
                         let note = format!(
-                            "{}: an input is {} ({}), so this is that wallet's own transaction, not a service; followed back",
+                            "{}: {n} of its {d} input addresses are labelled {} ({}), so this is that wallet's own transaction, not a service; followed back",
                             shape.describe(),
                             l.entity,
                             l.category.as_str()

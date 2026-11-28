@@ -138,6 +138,9 @@ enum BtcCommand {
         /// Save every fetched response to this JSON file, for offline replay.
         #[arg(long, value_name = "FILE")]
         record: Option<std::path::PathBuf>,
+        /// Ignore all label packs (golden cases are recorded and replayed without labels).
+        #[arg(long)]
+        no_labels: bool,
     },
 }
 
@@ -218,6 +221,7 @@ async fn main() -> Result<()> {
                     min_btc,
                     no_address_checks,
                     record,
+                    no_labels,
                 } => {
                     let args = trace_cmd::TraceArgs {
                         txid,
@@ -230,8 +234,12 @@ async fn main() -> Result<()> {
                         no_address_checks,
                         record,
                     };
-                    let labels = labels_cmd::load_index(cli.labels.as_deref())?;
-                    trace_cmd::btc_trace(provider, &labels, args, cli.json).await?
+                    if no_labels {
+                        trace_cmd::btc_trace(provider, &ct_trace::NoLabels, args, cli.json).await?
+                    } else {
+                        let labels = labels_cmd::load_index(cli.labels.as_deref())?;
+                        trace_cmd::btc_trace(provider, &labels, args, cli.json).await?
+                    }
                 }
             }
         }

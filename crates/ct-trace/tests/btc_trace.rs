@@ -2220,3 +2220,197 @@ async fn mining_payout_is_high_only_when_most_value_is_seen_mined() {
     let l = payout_lead(5, 80).await;
     assert_eq!(l.confidence, Confidence::Medium, "{:#?}", l.claim);
 }
+
+#[tokio::test]
+async fn long_peel_chain_is_followed_past_the_hop_limit_and_budget() {
+    // 30 peel steps of 0.1 BTC each: the chain is one flow; its steps use neither hops nor
+    // the transaction budget, and every payment peeled off is a lead.
+    let mut all = vec![tx(
+        &txid(1),
+        100,
+        &[(&txid(900), 0, &addr(1), 10 * BTC + 1_000)],
+        &[(&addr(2), 10 * BTC)],
+    )];
+    let mut value = 10 * BTC;
+    let mut prev = (txid(1), 0u32, addr(2));
+    for k in 0..30u32 {
+        let change = value - 10_000_000 - 1_237;
+        let id = txid(10 + k);
+        all.push(tx(
+            &id,
+            101 + k as u64,
+            &[(&prev.0, prev.1, &prev.2, value)],
+            &[
+                (&addr(100 + k as u8), 10_000_000),
+                (&addr(200 + k as u8), change),
+            ],
+        ));
+        prev = (id, 1, addr(200 + k as u8));
+        value = change;
+    }
+    let p = MemoryBitcoin::new(all);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        TraceConfig {
+            max_hops: 3,
+            max_txs: 5,
+            min_amount: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.stats.peel_steps, 30);
+    assert!(r.stats.chain_txs >= 25, "{:?}", r.stats);
+    assert!(!r.stats.budget_exhausted, "{:?}", r.stats);
+    // 30 payments and the final balance are funds at rest, the last 30 hops out.
+    assert_eq!(
+        r.leads
+            .iter()
+            .filter(|l| l.kind == LeadKind::AtRest)
+            .count(),
+        31,
+        "{:#?}",
+        r.leads
+    );
+    assert!(r.leads.iter().any(|l| l.hops == 30));
+}
+
+/// The victim's coin reaches deposit address 9, swept with 59 coins of 1.5 BTC whose
+/// funding transactions are each paid from `funder(i)`; the sweep pays `outputs`.
+fn regather_graph(funder: impl Fn(u8) -> ct_core::Address, outputs: &[(u8, u64)]) -> MemoryBitcoin {
+    let t2 = tx(
+        &txid(2),
+        101,
+        &[(&txid(1), 0, &addr(2), BTC)],
+        &[(&addr(9), BTC - 1_000)],
+    );
+    let mut all = vec![victim_payment(), t2];
+    let mut ins: Vec<(String, u32, ct_core::Address, u64)> =
+        vec![(txid(2), 0, addr(9), BTC - 1_000)];
+    for i in 0..59u8 {
+        let id = txid(1000 + i as u32);
+        all.push(tx(
+            &id,
+            95,
+            &[(&txid(5000 + i as u32), 0, &funder(i), 2 * BTC)],
+            &[(&addr(100 + i), 150_000_000), (&funder(i), 49_990_000)],
+        ));
+        ins.push((id, 0, addr(100 + i), 150_000_000));
+    }
+    let ins_ref: Vec<(&str, u32, &ct_core::Address, u64)> = ins
+        .iter()
+        .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
+        .collect();
+    let outs: Vec<(ct_core::Address, u64)> = outputs.iter().map(|(a, v)| (addr(*a), *v)).collect();
+    let outs_ref: Vec<(&ct_core::Address, u64)> = outs.iter().map(|(a, v)| (a, *v)).collect();
+    all.push(tx(&txid(3), 102, &ins_ref, &outs_ref));
+    MemoryBitcoin::new(all)
+}
+
+#[tokio::test]
+async fn regathered_coins_paying_a_chosen_amount_are_followed() {
+    // 60 addresses funded from one wallet, paying exactly 80 BTC plus change: one owner
+    // gathering what it spread out (the 2018 Lazarus pattern), not a deposit sweep.
+    let p = regather_graph(|_| addr(240), &[(250, 80 * BTC), (251, 949_980_000)]);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    assert!(
+        r.leads
+            .iter()
+            .all(|l| l.category != Some(EntityCategory::UnknownService)),
+        "{:#?}",
+        r.leads
+    );
+    assert!(r.flows.iter().any(|f| {
+        f.note
+            .as_deref()
+            .is_some_and(|n| n.contains("chosen amount (80 BTC)"))
+    }));
+
+    // Funded by different senders, or sweeping everything: a service sweep as before.
+    let p = regather_graph(|i| addr(160 + i), &[(250, 80 * BTC), (251, 949_980_000)]);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    assert_eq!(r.leads[0].category, Some(EntityCategory::UnknownService));
+    let p = regather_graph(|_| addr(240), &[(250, 8_949_980_000)]);
+    let r = run(
+        &p,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    assert_eq!(r.leads[0].category, Some(EntityCategory::UnknownService));
+}
+
+#[tokio::test]
+async fn listed_persons_deposit_swept_by_a_service_is_an_endpoint() {
+    // Deposit address 9 is on a sanctions list as a person's; it is swept with 24 others
+    // (fewer than the usual 50): their account at a service. The lead says whose.
+    let t2 = tx(
+        &txid(2),
+        101,
+        &[(&txid(1), 0, &addr(2), BTC)],
+        &[(&addr(9), BTC - 1_000)],
+    );
+    let mut ins: Vec<(String, u32, ct_core::Address, u64)> =
+        vec![(txid(2), 0, addr(9), BTC - 1_000)];
+    for i in 0..24u8 {
+        ins.push((txid(1000 + i as u32), 0, addr(100 + i), 1_000_000));
+    }
+    let ins_ref: Vec<(&str, u32, &ct_core::Address, u64)> = ins
+        .iter()
+        .map(|(t, v, a, x)| (t.as_str(), *v, a, *x))
+        .collect();
+    let sweep = tx(&txid(3), 102, &ins_ref, &[(&addr(250), 120_000_000)]);
+    let p = MemoryBitcoin::new(with_funding([victim_payment(), t2, sweep]));
+    let mut person = label(
+        9,
+        "Example Person",
+        EntityCategory::Sanctioned,
+        Confidence::High,
+    );
+    person.note = Some("SDN uid 1; Individual; test".into());
+    let labels = MemoryLabels::new([person]);
+    let r = run_with_labels(
+        &p,
+        &labels,
+        Seed::Output {
+            txid: txid(1),
+            vout: 0,
+        },
+        forward(),
+    )
+    .await;
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::Endpoint);
+    assert_eq!(l.address, Some(addr(9)));
+    assert_eq!(l.confidence, Confidence::Medium);
+    assert!(
+        l.title
+            .contains("deposit of Example Person (sanctioned) swept together with 24 other"),
+        "{}",
+        l.title
+    );
+    assert!(r.labels_seen.iter().any(|s| s.address == addr(9)));
+}

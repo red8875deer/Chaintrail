@@ -120,9 +120,10 @@ confidence and the evidence.
 - An address labelled as a perpetrator or an individual is **followed through** whatever its
   activity: the busy-wallet check is not applied to it (the 2020 Twitter-hack scam address
   collected hundreds of victim payments and later dust, so it looks "busy").
-- A consolidation or payout whose **inputs include such an address** (a perpetrator label
-  or a sanctioned individual, at the stop level or above) is that wallet's own
-  transaction, not a service's: it is followed, and the edge says which label decided it.
+- A consolidation or payout whose **input addresses are at least half such addresses** (a
+  perpetrator label or a sanctioned individual, at the stop level or above) is that
+  wallet's own transaction, not a service's: it is followed, and the edge says which label
+  decided it. Fewer are customers' deposits at a service (§3.3a, "Listed holders").
 - A service detected by **transaction shape** (deposit consolidation, batch payout) is
   **named** from labels on addresses of the same wallet: any labelled input of the
   transaction (common-input ownership), or, for consolidations, the address that received
@@ -214,6 +215,7 @@ high-confidence link.
 | Signal | Low (noted, trace continues) | Medium (stops) | High (stops) |
 |---|---|---|---|
 | Consolidation: ≤ 2 recipients (distinct output addresses), many distinct input addresses | ≥ 20 | ≥ 50 | — |
+| Service spend: more recipients, but at least 5 distinct input addresses per recipient (a hot wallet sweeping deposits while paying out) | ≥ 20 | ≥ 50 | — |
 | Batch payout: many distinct output addresses, fewer inputs | ≥ 20 | ≥ 50 | ≥ 100 |
 | Busy address: transactions and spent outputs | — | ≥ 1,000 and ≥ 100 | ≥ 10,000 and ≥ 1,000 |
 
@@ -233,6 +235,23 @@ consolidations about 2,009 days. The `bitfinex-2016-hack` golden case fails with
 mixed coins (where the trail continues), not a service. Round amounts alone are not enough:
 ordinary deposits are often round too.
 
+**Regathering rule:** a consolidation that pays a chosen amount (one of exactly two outputs
+is a multiple of 0.01 BTC, `CHOSEN_AMOUNT_UNIT`) plus change, and whose sampled inputs
+(the five largest) were mostly funded by one address (at least 3, and 60%, of them:
+`REGATHER_MIN_FUNDED`), is one owner gathering coins it had spread out, not a service: a
+sweep moves everything, less the fee, and deposits come from many senders. It is followed,
+and the edge's note gives both readings (if it is a service paying out, the chosen amount
+went to its customer). Measured on the 2018 Lazarus case (golden `lazarus-2018-regather`):
+79 addresses, each funded by one withdrawal from the same wallet, paying exactly 3,800 BTC.
+
+**Listed holders of deposits.** A perpetrator's or a sanctioned person's labelled address
+makes a consolidation that wallet's own (followed, see §2) only when such addresses are at
+least half of its input addresses. A few among many are that person's deposits at a
+service: the trace stops there, and the lead says whose deposit it is ("deposit of … swept
+together with …") with the label's source. A sanctioned person's address swept with 20 or
+more others (Low by shape) is such a deposit too (Medium): OFAC lists persons' exchange
+deposit addresses.
+
 Small fan-outs are not treated as services because launderers also spread funds over a few
 dozen mule addresses. Addresses that only receive (donation addresses, dust targets) are
 not treated as services.
@@ -240,6 +259,13 @@ not treated as services.
 ### 3.4 Peel chains
 Repeated pattern: large input → one small output + one large change → repeat.
 Followed automatically along the change side; each peel is a candidate lead.
+
+A peel chain is one flow however long it is (the 2018 Lazarus chain in the golden cases runs
+about 45 steps), so **steps along its change do not count toward `max-hops`** (a lead's
+`hops` is still the real number of transactions) and are fetched **outside the transaction
+budget**, up to `MAX_CHAIN_TXS` (250) per trace. The budget is left for the payments peeled
+off, which are where the funds are cashed out. The report counts these fetches
+(`chain_txs`). Only High-confidence peel steps (`is_peel_step`) qualify.
 
 ## 4. Ethereum and Tron (account) heuristics
 
@@ -316,6 +342,8 @@ replayed offline from recorded chain data on every test run:
 | Colonial Pipeline (2021) | Seizure affidavit 3:21-mj-70945-LB, ¶¶ 28–33 | every hop of the affidavit's trail to the FBI's "Subject Address", amounts to within fees | Yes: each address ends with the suffix the (redacted) affidavit prints |
 | Silk Road "Individual X" (2020) | Forfeiture complaint 3:20-cv-07811-VC, ¶¶ 15–17 | 69,370 BTC → the two 2012 recipient addresses (47,458 / 22,013 BTC) | Yes: full addresses and amounts verbatim |
 | Bitfinex hack (2016/2022) | Statement of facts 1:22-mj-00022-RMM, ¶¶ 4–6 | stolen coins → the 2022 seizure wallet, through the thief's own consolidations | Partly: hack and seizure confirmed, addresses not named (regression test for the dormancy rule) |
+| Lazarus exchange hack (2018): peel chain | Forfeiture complaint 1:20-cv-00606, ¶¶ 44–45, Attachment A | Address B's 3,800 BTC peel chain → the VCE5 and VCE6 accounts (Defendant Properties 68, 59) and Address F (1,800 BTC) | Partly: the two accounts are the complaint's addresses; B and F are matched on chain by amount and time |
+| Lazarus exchange hack (2018): regathering | Same, ¶ 44 | a funding coin of the 80-address transfer reaches Address B (regathering rule, not a service sweep) | Partly: the transaction matches ¶44's description (80 addresses, 3,800 BTC, 11 July 2018) |
 
 Each case file quotes the document and states exactly what is and is not verified.
 

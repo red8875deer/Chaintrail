@@ -187,6 +187,10 @@ pub struct TraceStats {
     /// already made were used there).
     #[serde(default)]
     pub address_checks_skipped: u32,
+    /// Transactions fetched to follow peel chains along their change: outside the
+    /// transaction budget (up to `MAX_CHAIN_TXS`), included in `txs_examined`.
+    #[serde(default)]
+    pub chain_txs: u32,
 }
 
 /// A branch smaller than the minimum, not followed (`docs/TRACING.md` §1.3). The largest

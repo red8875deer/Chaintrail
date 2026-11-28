@@ -293,6 +293,8 @@ export interface TraceStats {
   fees: number;
   below_threshold: number;
   peel_steps: number;
+  /** Peel-chain steps fetched outside the transaction budget (in txs_examined). */
+  chain_txs?: number;
   budget_exhausted: boolean;
   /** Address checks that failed (those branches are "not followed: data error"). */
   address_checks_failed?: number;
