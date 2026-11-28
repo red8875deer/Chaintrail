@@ -10,7 +10,7 @@ use ct_core::{Confidence, UtxoTx};
 use serde::{Deserialize, Serialize};
 
 use super::change::ChangeGuess;
-use super::coinjoin::{CoinJoinInfo, detect_coinjoin};
+use super::coinjoin::{CoinJoinInfo, Tx0Info, detect_coinjoin, detect_whirlpool_tx0};
 use super::spendable_outputs;
 
 /// Distinct input addresses for a consolidation to suggest a service sweep (Medium).
@@ -21,6 +21,10 @@ pub const CONSOLIDATION_MIN_INPUTS: usize = 20;
 /// Launderers also fan out to a few dozen mule addresses, so small batches do not stop a
 /// trace.
 pub const BATCH_MIN_OUTPUTS: usize = 20;
+/// A spend of many addresses to more than two recipients is still a service's (a hot wallet
+/// sweeping deposits while paying out) when it has at least this many input addresses per
+/// recipient.
+pub const SPEND_INPUTS_PER_RECIPIENT: usize = 5;
 /// Distinct output addresses for a batch payout to suggest a service (Medium).
 pub const BATCH_SERVICE_OUTPUTS: usize = 50;
 /// Distinct output addresses for a batch payout to be High.
@@ -32,10 +36,17 @@ pub enum TxShape {
     /// Newly mined coins.
     Coinbase,
     CoinJoin(CoinJoinInfo),
-    /// Many inputs swept into one or two outputs.
+    /// One wallet preparing coins for Whirlpool: its premix outputs go on into mixes; its
+    /// change stays with the wallet.
+    WhirlpoolTx0(Tx0Info),
+    /// Many inputs swept into one or two outputs, or into a few (at most one recipient per
+    /// `SPEND_INPUTS_PER_RECIPIENT` input addresses).
     Consolidation {
         distinct_inputs: usize,
         confidence: Confidence,
+        /// Distinct recipients (0 in data saved before this was recorded).
+        #[serde(default)]
+        recipients: usize,
     },
     /// One sender paying many recipients at once (typical of exchange withdrawals).
     BatchPayout {
@@ -67,6 +78,17 @@ impl TxShape {
                 info.equal_count,
                 info.equal_value
             ),
+            TxShape::WhirlpoolTx0(info) => format!(
+                "Whirlpool Tx0 ({} premix outputs of {} sats)",
+                info.premix_count, info.premix_value
+            ),
+            TxShape::Consolidation {
+                distinct_inputs,
+                recipients,
+                ..
+            } if *recipients > 2 => {
+                format!("{distinct_inputs} addresses spent together to {recipients} recipients")
+            }
             TxShape::Consolidation {
                 distinct_inputs, ..
             } => format!("consolidation of {distinct_inputs} addresses"),
@@ -81,6 +103,9 @@ impl TxShape {
 pub fn classify(tx: &UtxoTx) -> TxShape {
     if tx.is_coinbase() {
         return TxShape::Coinbase;
+    }
+    if let Some(info) = detect_whirlpool_tx0(tx) {
+        return TxShape::WhirlpoolTx0(info);
     }
     if let Some(info) = detect_coinjoin(tx) {
         return TxShape::CoinJoin(info);
@@ -97,8 +122,13 @@ pub fn classify(tx: &UtxoTx) -> TxShape {
         .filter_map(|o| o.address.as_ref())
         .collect::<HashSet<_>>()
         .len();
+    // Recipients: distinct addresses, each output without an address counting on its own.
+    // Several outputs to one address are still one recipient (a consolidation split up).
+    let recipients = distinct_outputs + outputs.iter().filter(|o| o.address.is_none()).count();
 
-    if outputs.len() <= 2 && distinct_inputs >= CONSOLIDATION_MIN_INPUTS {
+    if distinct_inputs >= CONSOLIDATION_MIN_INPUTS
+        && (recipients <= 2 || recipients * SPEND_INPUTS_PER_RECIPIENT <= distinct_inputs)
+    {
         let confidence = if distinct_inputs >= CONSOLIDATION_SERVICE_INPUTS {
             Confidence::Medium
         } else {
@@ -107,6 +137,7 @@ pub fn classify(tx: &UtxoTx) -> TxShape {
         return TxShape::Consolidation {
             distinct_inputs,
             confidence,
+            recipients,
         };
     }
     if distinct_outputs >= BATCH_MIN_OUTPUTS && tx.inputs.len() < distinct_outputs {
@@ -151,6 +182,22 @@ mod tests {
     use crate::btc::fixtures;
 
     #[test]
+    fn several_outputs_to_one_address_are_a_consolidation() {
+        let tx = fixtures::tx("consolidation_equal_outputs");
+        match classify(&tx) {
+            TxShape::Consolidation {
+                distinct_inputs,
+                confidence,
+                ..
+            } => {
+                assert!(distinct_inputs >= 400, "{distinct_inputs}");
+                assert_eq!(confidence, Confidence::Medium);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn real_shapes() {
         assert!(matches!(
             classify(&fixtures::tx("coinjoin_wabisabi")),
@@ -160,6 +207,7 @@ mod tests {
             TxShape::Consolidation {
                 distinct_inputs,
                 confidence,
+                ..
             } => {
                 assert_eq!(distinct_inputs, 71);
                 assert_eq!(confidence, Confidence::Medium);
@@ -180,6 +228,26 @@ mod tests {
             classify(&fixtures::tx("change_round_only")),
             TxShape::Simple
         );
+        // A hot wallet spending 240 deposits (155 addresses) to 17 recipients (2018, the
+        // exchange side of the Lazarus laundering case).
+        let spend = classify(&fixtures::tx("service_spend_155in_17out"));
+        assert_eq!(
+            spend,
+            TxShape::Consolidation {
+                distinct_inputs: 155,
+                confidence: Confidence::Medium,
+                recipients: 17
+            }
+        );
+        assert_eq!(
+            spend.describe(),
+            "155 addresses spent together to 17 recipients"
+        );
+        // A Tx0 with 247 outputs is not a service batch payout.
+        assert!(matches!(
+            classify(&fixtures::tx("whirlpool_tx0_244premix")),
+            TxShape::WhirlpoolTx0(_)
+        ));
     }
 
     #[test]

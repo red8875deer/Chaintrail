@@ -4,6 +4,7 @@
 
 mod labels_cmd;
 mod lookup;
+mod serve;
 mod trace_cmd;
 
 use std::io::Write as _;
@@ -48,6 +49,17 @@ enum Command {
     /// Address labels: who owns an address, according to whom.
     #[command(subcommand)]
     Labels(LabelsCommand),
+    /// Run the app in your browser (this computer only).
+    Serve {
+        #[arg(long, default_value_t = 7878)]
+        port: u16,
+        /// Folder with the built UI (default: app/ui/dist if it exists).
+        #[arg(long)]
+        ui: Option<std::path::PathBuf>,
+        /// Use this access token instead of a random one (for development).
+        #[arg(long)]
+        token: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -126,14 +138,40 @@ enum BtcCommand {
         /// Save every fetched response to this JSON file, for offline replay.
         #[arg(long, value_name = "FILE")]
         record: Option<std::path::PathBuf>,
+        /// Ignore all label packs (golden cases are recorded and replayed without labels).
+        #[arg(long)]
+        no_labels: bool,
     },
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Warnings (a data source falling back, a cache write failing) go to stderr.
+    tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .init();
     let cli = Cli::parse();
     let output = match cli.command {
         Command::Check { address } => lookup::check(&address, cli.json)?,
+        Command::Serve { port, ui, token } => {
+            let service = ct_service::AppService::new(ct_service::ServiceConfig {
+                cache: cli.cache.clone(),
+                no_cache: cli.no_cache,
+                extra_labels: cli.labels.clone(),
+            })?;
+            let ui = ui.or_else(|| {
+                let d = std::path::PathBuf::from("app/ui/dist");
+                d.join("index.html").exists().then_some(d)
+            });
+            let token = match token {
+                Some(t) => t,
+                None => serve::new_token()?,
+            };
+            serve::run(service, port, ui, token).await?;
+            String::new()
+        }
         Command::Labels(cmd) => match cmd {
             LabelsCommand::Lookup { address } => {
                 let index = labels_cmd::load_index(cli.labels.as_deref())?;
@@ -183,6 +221,7 @@ async fn main() -> Result<()> {
                     min_btc,
                     no_address_checks,
                     record,
+                    no_labels,
                 } => {
                     let args = trace_cmd::TraceArgs {
                         txid,
@@ -195,8 +234,12 @@ async fn main() -> Result<()> {
                         no_address_checks,
                         record,
                     };
-                    let labels = labels_cmd::load_index(cli.labels.as_deref())?;
-                    trace_cmd::btc_trace(provider, &labels, args, cli.json).await?
+                    if no_labels {
+                        trace_cmd::btc_trace(provider, &ct_trace::NoLabels, args, cli.json).await?
+                    } else {
+                        let labels = labels_cmd::load_index(cli.labels.as_deref())?;
+                        trace_cmd::btc_trace(provider, &labels, args, cli.json).await?
+                    }
                 }
             }
         }

@@ -1,0 +1,41 @@
+[case]
+id = "lazarus-2018-peel-chain"
+title = "2018 exchange hack (Lazarus Group): automated peel chain from Address B into VCE5 and VCE6 accounts"
+document = "Verified complaint for forfeiture in rem, United States v. 113 Virtual Currency Accounts, No. 1:20-cv-00606 (D.D.C.), filed 03/02/20, ¶¶ 44–45 and Attachment A: https://www.justice.gov/opa/press-release/file/1253491/download"
+quote = """¶44: "At 2:02 am, the subjects peeled off 20 BTC from Address B and laundered it to an \
+account at VCE5 (Defendant Property 68)." "At 2:02 am, the subjects peeled off 30 BTC from \
+Address C and laundered it to an account at VCE6 (Defendant Property 59)." "peeled off 500 BTC \
+from Address E and laundered it to Address F." "peeled off 1,000 BTC from Address G and \
+laundered it to Address F." "peeled off 300 BTC from Address H and laundered it to Address F." \
+¶45: "The transactions that occurred in the peel chain were automated." Attachment A: \
+"59 15YK647qtoZQDzNrvY6HJL6QwXduLHfT28", "68 1AXUTu9y3H8w4wYx4BjyFWgRhZKDhmcMrn"."""
+status = """Verified against the complaint (read 2026-11-28). Defendant Properties 59 and 68 are \
+the complaint's own addresses. The complaint prints no address for Address B or F: B \
+(3KME5K5k…) is the output of the 80-address transfer of exactly 3,800 BTC confirmed \
+2018-07-11 03:45 UTC (¶44: 3:35 am), and F (3HjodV4i…) is the address receiving the 500, \
+1,000 and 300 BTC peels in the order the complaint gives. The chain is longer than the hop \
+limit: peel-chain steps along the change must not count toward it (docs/TRACING.md)."""
+recording = "lazarus-2018-peel-chain.json"
+
+[trace]
+direction = "forward"
+# Address B: the 3,800 BTC output of the 80-address transfer.
+txid = "7e5e0fe385dc7d1659b4cb091229ce697efb551faf26a036ea5d2a414617d3a8"
+vout = 1
+max_hops = 8
+max_txs = 40
+
+[[expect]]
+address = "1AXUTu9y3H8w4wYx4BjyFWgRhZKDhmcMrn"
+min_sats = 2_000_000_000
+why = "¶44: 20 BTC from Address B to an account at VCE5 (Defendant Property 68)"
+
+[[expect]]
+address = "15YK647qtoZQDzNrvY6HJL6QwXduLHfT28"
+min_sats = 3_000_000_000
+why = "¶44: 30 BTC from Address C to an account at VCE6 (Defendant Property 59)"
+
+[[expect]]
+address = "3HjodV4i2bafoyJgXN6nF7Yw4jZa7PPvBz"
+min_sats = 180_000_000_000
+why = "¶44: 500 + 1,000 + 300 BTC peeled off to Address F, four to six steps down the chain"

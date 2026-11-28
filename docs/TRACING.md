@@ -18,7 +18,10 @@ It produces:
 2. **Funds at rest:** amounts still sitting in unidentified wallets (possible freeze or
    watch targets).
 3. **Dead ends with reasons:** e.g. "entered Monero via swap service", "hop limit reached",
-   "below value threshold".
+   "below value threshold". An amount below the threshold that reaches an address already
+   known as an endpoint in the same trace (a label, or an address check already made) still
+   counts toward that endpoint, e.g. a small test payment before the main deposit. No extra
+   lookups are made for small amounts.
 4. **The graph:** every hop, for visual review.
 
 ## 2. Endpoints (where tracing stops)
@@ -30,8 +33,14 @@ It produces:
 | Bridge | Known bridge contracts / deposit addresses; trace continues on the other chain when the bridge event can be matched |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
 | Sanctioned | OFAC SDN list match |
+| Darknet market, gambling, payment processor, wallet service | Label match |
 | Swap service (instant exchanger) | Label match; behaviour |
 | Funds at rest | Unspent / unmoved balance |
+
+Wallets of **perpetrators** (labels of category ransomware, hack, scam, terrorist financing)
+and of individuals are **not** endpoints: the funds are followed through them and the label
+is listed as passed through. (A ransomware label on the first hop would otherwise end the
+trace before the funds reach an exchange or a seizure.)
 
 An endpoint found by **label** has the label's confidence. An endpoint found by
 **behaviour** is reported as e.g. "likely exchange (unidentified)" with medium/low
@@ -41,19 +50,80 @@ confidence and the evidence.
 
 - Branches are followed **largest amount first**, so a limited budget goes to the biggest
   flows. Limits: `--max-hops` (default 8), `--max-txs` (default 100), and a minimum branch
-  size (default 0.1% of the traced amount, at least 1,000 sats).
-- The **seed address is never treated as an endpoint**: you chose to trace from it, even if
-  it is busy (scam collection addresses often are).
+  size (default 0.1% of the traced amount, at least 1,000 sats; for traces under
+  100,000 sats the floor is 1% of the amount). A minimum larger than the traced amount, or a
+  continuation share larger than the start, is refused rather than clipped.
+- The **seed address is never treated as an endpoint**, also when funds come back to it later
+  (change to itself): you chose to trace from it, even if
+  it is busy or labelled (scam collection addresses often are), and forward its sweep
+  together with many other addresses is not a service stop either (a scammer gathering
+  victims' payments looks the same; the note on the edge says both readings). Its label,
+  if any, is listed. Backward, a start transaction that is a service payout does stop: that
+  is where the funds came from; a consolidation at the start does not (its inputs are).
+  Tracing forward from a **whole transaction**, its outputs are where the funds went: each is
+  checked like any other address (an output to a labelled exchange is an endpoint at hop 0).
+- **Hops** are counted the same way in both directions: a lead is at most `max-hops`
+  transactions away from the seed. Each coin keeps the shortest route by which the funds
+  reached it, and its hop count and path always agree. Branches are followed largest
+  first, so a coin can first arrive by a long route: one stopped at the hop limit is
+  checked again at the end and followed if a shorter route reached it meanwhile.
+- **Backward**, each traced output of a transaction is credited only with what it received,
+  and a whole transaction traced back is drawn as the transaction itself. Funds from a
+  CoinJoin or a service payout are drawn as coming from that transaction (not from one of
+  its input addresses); funds entering a CoinJoin are drawn coin by coin.
+- Small amounts that reach an address already known as an endpoint count toward it.
+- Transactions fetched only to look at (the age of a consolidation's inputs, whether they
+  came out of CoinJoins) do not use the trace's transaction budget.
 - **Accounting always balances:** leads + fees + small branches = the traced amount.
   Forward, fees and rounding go to "fees". Backward, rounding goes to the largest input.
 - Leads that stop because of limits or data errors are reported as **not followed**,
-  separately from real endpoints.
+  separately from real endpoints. They and funds at rest are one lead per coin
+  (`txid:vout`), so each can be continued, or frozen, exactly.
+- Branches under the minimum are counted as "small branches"; the 200 largest are listed with
+  their coin (`small_branches`), so they can be traced on their own.
+- Funds at rest in an **unconfirmed** transaction are an inference (Medium), not a fact: the
+  transaction can still be replaced or dropped. Any lead whose route passes through an
+  unconfirmed transaction is at most Medium and says so (in its evidence, or for a label in
+  its title: "reached through an unconfirmed transaction").
+- **Data errors are never silent.** An address check that fails, a transaction whose
+  outputs exceed its inputs, a coin reported spent without its spending transaction, or
+  any other bad answer stops that branch as "not followed: data error" with the reason; the
+  report counts failed address checks. A check made to decide a transaction's shape (the
+  age or origin of its inputs) that fails also stops the branch as a data error: the
+  verdict would otherwise rest on missing data.
+- **One verdict per transaction.** Whether a transaction is a service (sweep, payout) is
+  decided once, so every traced input of a sweep gets the same answer. If any input comes
+  from the start address, the start-address rules below apply to all of them.
+- **Limits limit requests too.** Once the transaction budget is used up, no more lookups
+  are made: a coin is followed only if where it went is already known, else only labels and
+  earlier checks apply and it is "not followed: budget". Address checks have their own
+  budget (3 per transaction of the budget); past it only labels are used and the report
+  says how many were skipped. Past 200 branches cut by the budget, they are reported per
+  transaction. Address activity counts are cached for 7 days (they only grow), so repeat
+  traces need no lookups.
+- **Stopping.** A running trace can be stopped: it reports what it found, and the branches
+  still open are "not followed: trace stopped by you".
+- A transaction with several traced inputs is processed once per input, so a coin can be
+  reached again after it was followed: that later part goes the same way whatever its size
+  (it is never filed as a separate small branch), and the parts of one transfer are reported
+  as one flow.
 
 ### Labels during a trace
 
-- A labelled address **stops** the trace if its category is an endpoint (anything but
-  `individual`) and its confidence is at least the stop level (Medium by default).
+- A labelled address **stops** the trace if its category is an endpoint (see §2: not
+  individuals or perpetrators) and its confidence is at least the stop level (Medium by
+  default).
   Weaker labels are listed as "labelled addresses passed through" and tracing continues.
+- An address on a sanctions list as an **individual** (OFAC "Individual" entries) is a
+  person's wallet: it is followed through like a perpetrator's and shown as sanctions
+  exposure. Sanctioned **entities** (exchanges, mixers, markets) stop the trace.
+- An address labelled as a perpetrator or an individual is **followed through** whatever its
+  activity: the busy-wallet check is not applied to it (the 2020 Twitter-hack scam address
+  collected hundreds of victim payments and later dust, so it looks "busy").
+- A consolidation or payout whose **input addresses are at least half such addresses** (a
+  perpetrator label or a sanctioned individual, at the stop level or above) is that
+  wallet's own transaction, not a service's: it is followed, and the edge says which label
+  decided it. Fewer are customers' deposits at a service (§3.3a, "Listed holders").
 - A service detected by **transaction shape** (deposit consolidation, batch payout) is
   **named** from labels on addresses of the same wallet: any labelled input of the
   transaction (common-input ownership), or, for consolidations, the address that received
@@ -97,18 +167,61 @@ Reference: Kappos et al., *How to Peel a Million*, USENIX Security 2022.
 |---|---|---|
 | Whirlpool-style | 5–8 inputs, same number of outputs, all outputs equal | High |
 | WabiSabi (Wasabi 2.x) | ≥ 50 inputs and outputs, ≥ 50% of outputs are standard denominations (2ⁿ, 3ⁿ, 2·3ⁿ, 10ⁿ, 2·10ⁿ, 5·10ⁿ sats ≥ 5,000) | High |
-| Generic (JoinMarket etc.) | ≥ 3 equal outputs, at least as many inputs, inputs from 2+ addresses, ≤ one change per participant | Medium (High with ≥ 5 equal) |
+| Generic (JoinMarket, Wasabi 1.x etc.) | ≥ 3 equal outputs, at least as many inputs but at most 6 per equal output, inputs from 2+ addresses, ≤ one change per mixed output (outputs at any repeated value count as mixed: Wasabi 1.x pays several levels v, ~2v, ~4v…) | Medium (High with ≥ 5 equal) |
+| Chip split (ChipMixer-style) | ≥ 5 outputs of one value 2ᵏ × 0.001 BTC, nothing else but at most one small remainder, inputs from 2+ addresses | Medium |
 
-Exchange batch payouts (few inputs, many outputs) and consolidations are explicitly not
-CoinJoins. A CoinJoin is an endpoint of type *mixer* unless demixing (later phase) gives a
+**Lightning channels.** A transaction whose single input spends a 2-of-2 multisig (from its
+witness script) and that is a commitment transaction (BOLT 3 locktime and sequence markers)
+or pays at most two outputs is a likely channel close. While a channel is open, payments move
+off-chain, so the balances its close pays are not the coins that went in: from the close on,
+amounts are allocations (Medium) and the edge says why. Other 2-of-2 wallets exist, so this
+is a likelihood, not a fact; funding outputs are only recognised when they are spent.
+
+**Mining pool payouts.** Traced back, a batch payout whose sampled inputs (up to five, the
+largest) are all newly mined coins (coinbase outputs) is a mining pool paying its miners:
+the lead is "Likely mining pool payout: newly mined coins" with the blocks as evidence, not
+an unnamed service. It is High only if the sampled inputs hold at least 50% of the input
+value (`MINED_HIGH_COVERAGE_PCT`); otherwise Medium, and the evidence gives the share
+checked.
+
+**Change in a CoinJoin.** In rounds with a single equal amount *e* (JoinMarket style), a
+participant's change is identified by arithmetic: for an input of value *v*, exactly one
+output of value *v − e* give or take the fees (at most 1% of *e*, or 10,000 sats) that no
+other input also matches. Forward, that part of the traced coin is followed as change and only
+the rest is the mixer lead; backward, a traced change output is traced back through its own
+input, whose address is checked like any other input's (an exchange paying into the round
+is an endpoint). Amounts after that are inferences (Medium), since identifying the change is. Rounds
+with several mixing levels (Wasabi 1.x) are not matched.
+
+A **Whirlpool Tx0** (one wallet preparing coins: ≥ 2 equal "premix" outputs above a pool
+amount — 0.001, 0.01, 0.05 or 0.5 BTC — by at most 5% for fees, never exactly the pool
+amount, an OP_RETURN, and at most 3 other outputs for the coordinator fee and change) is not
+a CoinJoin and not a batch payout. It is High only when an output equals the coordinator's
+fee for the pool (5% of the pool, or half that with a discount code) and it was confirmed
+before 24 April 2024, when the Samourai coordinator was shut down; otherwise Medium.
+Forward, a High Tx0's premix outputs become one mixer lead "Likely entering Whirlpool"; its
+change and fee outputs are followed as usual. A Medium one is followed like any
+transaction: if its outputs do enter Whirlpool, the mix is recognised one hop later.
+Backward it is an ordinary transaction (one owner).
+
+In every kind, the equal outputs must go to separate addresses (at least 90% distinct):
+equal outputs paid to one address are one owner splitting or consolidating funds (seen in
+the WannaCry cash-out: 727 inputs into 6 × 500 BTC to one address). Exchange batch payouts
+(few inputs, many outputs) and consolidations are explicitly not CoinJoins. Titles of
+CoinJoin leads say "Likely mixed in …": the pattern is strong evidence, not proof. A CoinJoin is an endpoint of type *mixer* unless demixing (later phase) gives a
 high-confidence link.
 
 ### 3.3a Service detection by behaviour
 | Signal | Low (noted, trace continues) | Medium (stops) | High (stops) |
 |---|---|---|---|
-| Consolidation: ≤ 2 outputs, many distinct input addresses | ≥ 20 | ≥ 50 | — |
+| Consolidation: ≤ 2 recipients (distinct output addresses), many distinct input addresses | ≥ 20 | ≥ 50 | — |
+| Service spend: more recipients, but at least 5 distinct input addresses per recipient (a hot wallet sweeping deposits while paying out) | ≥ 20 | ≥ 50 | — |
 | Batch payout: many distinct output addresses, fewer inputs | ≥ 20 | ≥ 50 | ≥ 100 |
 | Busy address: transactions and spent outputs | — | ≥ 1,000 and ≥ 100 | ≥ 10,000 and ≥ 1,000 |
+
+The busy-address counts are the address's whole history to date (the free API gives no
+counts as of a date); the evidence says so. An address that became busy only after the
+traced transfer can therefore be over-reported: check the dates for older cases.
 
 **Dormancy rule:** before a consolidation is treated as a service, the five largest inputs
 are checked. If most had been unspent for more than 90 days, it is an owner consolidating
@@ -117,6 +230,28 @@ fresh deposits, and the trace continues through it. Measured on real transaction
 and darknet-market sweeps had input ages of 0–40 days; the 2016 Bitfinex thief's 2022
 consolidations about 2,009 days. The `bitfinex-2016-hack` golden case fails without this rule.
 
+**Post-mix rule:** a consolidation whose inputs are at least 80% standard CoinJoin amounts
+*and* most of whose sampled inputs were created by CoinJoin transactions is one user merging
+mixed coins (where the trail continues), not a service. Round amounts alone are not enough:
+ordinary deposits are often round too.
+
+**Regathering rule:** a consolidation that pays a chosen amount (one of exactly two outputs
+is a multiple of 0.01 BTC, `CHOSEN_AMOUNT_UNIT`) plus change, and whose sampled inputs
+(the five largest) were mostly funded by one address (at least 3, and 60%, of them:
+`REGATHER_MIN_FUNDED`), is one owner gathering coins it had spread out, not a service: a
+sweep moves everything, less the fee, and deposits come from many senders. It is followed,
+and the edge's note gives both readings (if it is a service paying out, the chosen amount
+went to its customer). Measured on the 2018 Lazarus case (golden `lazarus-2018-regather`):
+79 addresses, each funded by one withdrawal from the same wallet, paying exactly 3,800 BTC.
+
+**Listed holders of deposits.** A perpetrator's or a sanctioned person's labelled address
+makes a consolidation that wallet's own (followed, see §2) only when such addresses are at
+least half of its input addresses. A few among many are that person's deposits at a
+service: the trace stops there, and the lead says whose deposit it is ("deposit of … swept
+together with …") with the label's source. A sanctioned person's address swept with 20 or
+more others (Low by shape) is such a deposit too (Medium): OFAC lists persons' exchange
+deposit addresses.
+
 Small fan-outs are not treated as services because launderers also spread funds over a few
 dozen mule addresses. Addresses that only receive (donation addresses, dust targets) are
 not treated as services.
@@ -124,6 +259,13 @@ not treated as services.
 ### 3.4 Peel chains
 Repeated pattern: large input → one small output + one large change → repeat.
 Followed automatically along the change side; each peel is a candidate lead.
+
+A peel chain is one flow however long it is (the 2018 Lazarus chain in the golden cases runs
+about 45 steps), so **steps along its change do not count toward `max-hops`** (a lead's
+`hops` is still the real number of transactions) and are fetched **outside the transaction
+budget**, up to `MAX_CHAIN_TXS` (250) per trace. The budget is left for the payments peeled
+off, which are where the funds are cashed out. The report counts these fetches
+(`chain_txs`). Only High-confidence peel steps (`is_peel_step`) qualify.
 
 ## 4. Ethereum and Tron (account) heuristics
 
@@ -157,6 +299,9 @@ carry the traced funds? Selectable rules:
 | **LIBR** | Lowest intermediate balance rule |
 
 The default for automatic tracing is **pro-rata** (no single payment is overstated).
+Shares are rounded down to the satoshi (within one split, the remainder goes to the largest
+output); what rounding loses is counted as fees, so amounts can be a few satoshis below a
+coin's value when several traced coins meet in one transaction.
 The rule used is recorded with every trace.
 
 ## 6. Confidence
@@ -170,19 +315,37 @@ The rule used is recorded with every trace.
 
 A path's confidence is the **lowest** confidence of any hop on it.
 
+**Amounts after mixing are allocations, not facts.** A lead's amount is an on-chain fact
+only if the traced funds were never mixed with other funds on the way (forward: every input
+of each transaction was a coin wholly made of traced funds that were never mixed — a coin
+only partly traced, or a share after mixing, counts as other funds; backward: every output
+with value was traced; fees are not other funds). A trace continued with only part of an output starts as an
+allocation. After mixing, amounts are pro-rata shares: the lead records the transaction where the
+funds were first mixed (`mixed_in`), shows "pro-rata share", and a lead that would be a
+fact (funds at rest, not followed) becomes an inference about the amount (Medium) whose
+evidence names that transaction. Identifications (labels, service and CoinJoin detection)
+keep their own confidence; the amount basis is shown next to them.
+
+**Continuing a trace.** A continuation follows only the share the earlier trace carried
+(`seed_share`), keeps its earlier mixing (`mixed_in`) and records the earlier trace's seed
+(`continued_from`) so exports can be followed back to it; the record does not change what
+is traced. Continuing from an address on the way uses the largest transfer into it
+(forward) or out of it (backward); the UI says when other transfers would be separate traces.
+
 ## 7. Golden cases
 
 `crates/ct-trace/tests/golden/` holds fund flows documented by US government sources,
 replayed offline from recorded chain data on every test run:
 
-| Case | What the trace must reproduce |
-|---|---|
-| Colonial Pipeline (2021) | 75 BTC ransom → the address the FBI seized 63.7 BTC from |
-| Silk Road "Individual X" (2020) | 69,370 BTC seized → the two 2012 recipient addresses (47,458 / 22,013 BTC) |
-| Bitfinex hack (2016/2022) | stolen coins → the 2022 seizure wallet, through the thief's own consolidations |
+| Case | Document | What the trace must reproduce | Verified against the document |
+|---|---|---|---|
+| Colonial Pipeline (2021) | Seizure affidavit 3:21-mj-70945-LB, ¶¶ 28–33 | every hop of the affidavit's trail to the FBI's "Subject Address", amounts to within fees | Yes: each address ends with the suffix the (redacted) affidavit prints |
+| Silk Road "Individual X" (2020) | Forfeiture complaint 3:20-cv-07811-VC, ¶¶ 15–17 | 69,370 BTC → the two 2012 recipient addresses (47,458 / 22,013 BTC) | Yes: full addresses and amounts verbatim |
+| Bitfinex hack (2016/2022) | Statement of facts 1:22-mj-00022-RMM, ¶¶ 4–6 | stolen coins → the 2022 seizure wallet, through the thief's own consolidations | Partly: hack and seizure confirmed, addresses not named (regression test for the dormancy rule) |
+| Lazarus exchange hack (2018): peel chain | Forfeiture complaint 1:20-cv-00606, ¶¶ 44–45, Attachment A | Address B's 3,800 BTC peel chain → the VCE5 and VCE6 accounts (Defendant Properties 68, 59) and Address F (1,800 BTC) | Partly: the two accounts are the complaint's addresses; B and F are matched on chain by amount and time |
+| Lazarus exchange hack (2018): regathering | Same, ¶ 44 | a funding coin of the 80-address transfer reaches Address B (regathering rule, not a service sweep) | Partly: the transaction matches ¶44's description (80 addresses, 3,800 BTC, 11 July 2018) |
 
-On-chain flows are verified; document quotes come from search excerpts and still need
-checking against the original documents (each case file says exactly what is verified).
+Each case file quotes the document and states exactly what is and is not verified.
 
 ## 8. Known limits
 

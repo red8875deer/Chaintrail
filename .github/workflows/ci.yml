@@ -32,3 +32,49 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo metadata --format-version 1 | python3 tools/check_licences.py
+
+  desktop:
+    name: desktop app (UI tests, licences, Linux build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - name: UI install, licences, tests, build
+        working-directory: app/ui
+        run: |
+          npm ci
+          npm run licences
+          npm test
+          npm run build
+      - name: Trace graph browser checks (recorded traces, no network)
+        working-directory: app/ui
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: Desktop shell lint and build
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
+      - name: Desktop shell licences (ADR-0009)
+        run: cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml | python3 tools/check_licences.py --allow MPL-2.0
+      - name: Third-party notice shipped with the app is current (ADR-0009)
+        run: |
+          cargo fetch --manifest-path app/src-tauri/Cargo.toml
+          cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml \
+            | python3 tools/third_party_notices.py --npm app/ui > "$RUNNER_TEMP/notices.md"
+          if ! cmp -s app/src-tauri/THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/notices.md"; then
+            echo "app/src-tauri/THIRD_PARTY_NOTICES.md is out of date: regenerate it (see tools/third_party_notices.py)"
+            exit 1
+          fi

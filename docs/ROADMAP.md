@@ -35,17 +35,43 @@ Dates are not committed; quality is.
 - [x] User labels (`labels add`) stored locally; same-id packs replace built-in ones
 - [x] Traces name detected services through labels on addresses of the same wallet
 - [x] Golden cases: 3 publicly documented traces replayed offline as regression tests (Colonial Pipeline, Silk Road "Individual X", Bitfinex hack)
-- [ ] Check the golden-case quotes against the original court documents (currently from search excerpts)
+- [x] Golden-case quotes checked against the original court documents (Colonial and Silk Road verified; Bitfinex document names no addresses)
 - [x] Dormancy rule: consolidations of long-dormant coins are not mistaken for service sweeps (found by the Bitfinex golden case)
 - [ ] Bridge deposit addresses (needed with Ethereum support, Phase 4)
 - [ ] Fresh exchange proof-of-reserves lists directly from the exchanges (current lists date from 2022)
 - [ ] Large packs as optional downloads (BitMEX 336k addresses, sextortion IOCs after licence review)
 
 ## Phase 3: Desktop app
-- [ ] Tauri 2 shell, React + TypeScript UI
-- [ ] Graph canvas (WebGL), left-to-right time-ordered layout
-- [ ] Leads panel, address/tx inspector, case save/load
-- [ ] One-click "trace forward / trace backward" from any node
+- [x] Shared service layer (`ct-service`) and local browser mode (`chaintrail serve`, token-protected)
+- [x] Tauri 2 shell with the same commands and live trace progress; Linux .deb verified
+- [x] React + TypeScript UI: search, address view, transaction view, labels page
+- [x] Interactive graph (Cytoscape, left-to-right by time), meaning shown by shape, colour and border
+- [x] Leads panel with share of funds, confidence, basis (fact / inferred / label) and accounting
+- [x] Selected lead's path highlighted; details explain every claim in plain words
+- [x] Readable large graphs: small flows hidden (adaptive, with notice), branches grouped, chains collapsed, parallel transfers combined, mid-edge arrows, stable layout, readable opening zoom (ADR-0011)
+- [x] All-outputs traces start from the traced transaction (exact amount to each output)
+- [x] Funds followed through outputs without an address (P2PK): flows record their coins (`from_coin`, `to_coin`)
+- [x] Independent audits of the trace part (correctness vs mempool.space, graph, investigator workflow, QA/accessibility) and fixes: perpetrator labels followed, CoinJoin/consolidation rules, backward per-output allocation, per-coin "not followed" leads, symmetric hops, amounts after mixing marked as pro-rata allocations
+- [x] Continue a trace with the share it traced (not the whole output); request-ready endpoint details; result summary by category; history/back/reload
+- [x] Exports carry provenance (time, app version, data source, label data, settings, path per lead); PNG with header; CSV safe against formulas
+- [x] Keyboard use of the graph and leads; contrast; narrow screens; graph browser checks in CI (`npm run e2e`)
+- [x] Large graphs (300+ addresses) laid out off the main thread; worst interaction on a 1,663-address trace under 0.5 s
+- [x] Fourth audit fixes (cases): mining pool payouts traced back are named as newly mined coins; likely Lightning channel closes (2-of-2 witness script, BOLT 3 markers) make later amounts allocations; continuation percentages say what they are of
+- [x] Fourth audit fixes (robustness): failed address checks are "not followed: data error"; the budget limits lookups (address checks have their own budget; heap queue; budget leads grouped past 200); Stop with partial results and live progress in the browser and the desktop app; activity counts cached 7 days; a damaged cache or label pack is worked around and reported; label writes locked and atomic with a backup; failing data sources cooled down, 403 falls back, bad spend lists never cached, inconsistent transactions are data errors; warnings logged (CLI stderr, desktop log file); server security headers and Host check; label text limits
+- [x] Fourth audit fixes (engine): a coin reached again after it was followed is no longer split into a "small branch"; change back to the start address is not an endpoint; sanctioned individuals followed through (entities still stop) with sanctions exposure shown; JoinMarket change matched by amount and followed (forward and backward); leads on unconfirmed routes capped at Medium; seed outputs carry their traced share; records requests name the swept-from deposit address; CSV adds the largest transfer and rows for fees and small branches
+- [x] Fifth audit fixes (engine and cases): peel-chain steps along the change use neither hops nor the transaction budget (Lazarus 2018 chain traced at defaults; golden cases added); one owner regathering coins it spread out is followed, not called a service; hot-wallet spends of many deposits are services; a sanctioned person's or perpetrator's deposit among many is a service lead naming the holder (majority needed to call it their own wallet); a mixing decision only trusts coins wholly of traced funds; one service verdict per transaction; failed input samples are data errors; Whirlpool Tx0 needs the coordinator fee (else followed); mining payouts High only with half the value checked; Stop ends requests in flight
+- [x] Fifth audit fixes (UI and desktop): desktop exports open a save dialog and say where they went; partial results (stopped, data errors) flagged on screen and in every export; PNG is a neutral exhibit with the largest leads listed; the lead's confidence alone on the card; unfetched steps not called "unconfirmed"; an example's limits reset for a new transaction id and non-default limits shown; progress against the budget with pace; continuations keep the whole trail back to the first trace; records block names the swept deposit correctly and flags sanctions with every label on the address; leads at one address grouped; details and list scroll separately; views avoid cutting nodes at the edges; both trace directions on address rows; CSV adds address labels and trace status
+- [x] Fifth audit fixes (robustness): a cache written by a newer version is left in place (run without it), only damaged ones are moved aside; trace registry entries removed however a request ends, and a Stop sent before its trace starts is honoured (browser and desktop); Host check accepts any letter case and [::1]; labels reject zero-width and other invisible characters; OFAC updates written under the label lock
+- [x] Third correctness audit fixes: labelled perpetrator wallets followed however busy; Whirlpool Tx0 (premix = mixer lead, change followed); Wasabi 1.x mixing levels; postmix merges and chip splits not called CoinJoins; whole-transaction starts check their outputs as endpoints; service and backward continuations carry the right share and mixing; oversized share or minimum refused; small branches listed with their coins; unconfirmed funds at rest are inferences
+- [x] Third UI audit fixes: left-to-right kept when routes are revealed (block shift); backward wording for sources; label-named nodes ringed; selecting never toggles off; notice and tools outside the graph; actions at the top of the details card; Back restores the view and reuses the trace; labelled exposure in the summary; "+X BTC hidden" on nodes; level labels on steep lines; CSV lists every transfer into an endpoint
+- [x] Second UI audit fixes: records block lists every deposit; fees and unfollowed small branches shown apart (re-run with a lower minimum offered at 5%+); continuations name their source trace; router takes the least-crossing curve; "(N tx)" labels with fan stubs sized to fit; dimmed labels keep 3:1 contrast; busy notice before large redraws; start node never cut in half
+- [x] Exports: report JSON, leads CSV, graph PNG
+- [x] Mock mode with recorded data; UI unit tests; browser checks with Playwright
+- [x] Release workflow for Windows / macOS / Linux installers (unsigned for now)
+- [ ] Case files: save and reopen investigations with notes
+- [ ] PDF report
+- [ ] Code signing for installers
+- [x] Third-party licence notice in release bundles (ADR-0009): `THIRD_PARTY_NOTICES.md` (generated by `tools/third_party_notices.py`, checked current in CI) and LICENSE installed with the app
 
 ## Phase 4: Ethereum and Tron
 - [ ] Blockscout adapter (native, internal, ERC-20 transfers)

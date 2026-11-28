@@ -19,13 +19,25 @@ pub struct TraceConfig {
     pub max_hops: u32,
     /// Maximum distinct transactions fetched (keeps free APIs happy and runs bounded).
     pub max_txs: u32,
-    /// Branches smaller than this (sats) are not followed. `None`: 0.1% of the seed amount,
-    /// at least 1,000 sats.
+    /// Branches smaller than this (sats) are not followed. `None`: see
+    /// [`crate::btc::default_min_amount`] (0.1% of the seed amount, at least 1,000 sats).
     pub min_amount: Option<u64>,
     /// Look up activity of addresses the funds reach, to detect busy service wallets.
     pub check_addresses: bool,
     /// Stop at services detected with at least this confidence.
     pub stop_confidence: Confidence,
+    /// Continue an earlier trace: follow only this many sats of the seed output(s), the share
+    /// that came from the earlier trace (split pro-rata over several seed outputs).
+    #[serde(default)]
+    pub seed_share: Option<u64>,
+    /// Continue an earlier trace whose funds were already mixed in this transaction: the new
+    /// trace's amounts are allocations from the start.
+    #[serde(default)]
+    pub mixed_in: Option<String>,
+    /// Continue an earlier trace: that trace's seed, kept for the record so exports can be
+    /// followed back to it. It does not change what is traced.
+    #[serde(default)]
+    pub continued_from: Option<String>,
 }
 
 impl Default for TraceConfig {
@@ -37,6 +49,9 @@ impl Default for TraceConfig {
             min_amount: None,
             check_addresses: true,
             stop_confidence: Confidence::Medium,
+            seed_share: None,
+            mixed_in: None,
+            continued_from: None,
         }
     }
 }
@@ -47,6 +62,8 @@ pub enum StopReason {
     HopLimit,
     Budget,
     Error(String),
+    /// The user stopped the trace before this branch was followed.
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,8 +87,24 @@ pub struct Lead {
     pub title: String,
     pub category: Option<EntityCategory>,
     pub address: Option<Address>,
-    /// Transaction where the lead was found.
+    /// The traced address next to this lead on the path: where the funds were just before
+    /// reaching it (forward) or just after leaving it (backward). Used to draw the graph.
+    #[serde(default)]
+    pub via: Option<Address>,
+    /// Transaction where the lead was found. For funds at rest and branches not followed:
+    /// the transaction that created the coin (`txid:vout`); for endpoints found by an
+    /// address: the transaction that paid it (on the route in `path`; an endpoint reached by
+    /// several transfers has all of them in the flows); for endpoints found by a
+    /// transaction's shape (CoinJoin, service sweep or payout): that transaction.
     pub txid: Option<String>,
+    /// Output of `txid` holding the funds, when the lead is one coin (at rest, not followed).
+    #[serde(default)]
+    pub vout: Option<u32>,
+    /// Transaction where the traced funds on the way here were first mixed with other funds.
+    /// From there on amounts are a pro-rata share (an allocation under the rule recorded with
+    /// the trace, not an on-chain fact). `None`: the amount moved here unmixed.
+    #[serde(default)]
+    pub mixed_in: Option<String>,
     /// Traced amount reaching this lead, in base units.
     pub amount: u64,
     /// Block time (Unix seconds) when funds first reached it.
@@ -105,6 +138,18 @@ pub struct Flow {
     pub time: Option<u64>,
     pub from: Option<Address>,
     pub to: Option<Address>,
+    /// The coins (`txid:vout`) the funds moved from and to, so outputs without an address
+    /// (P2PK, bare multisig) can be followed from one transfer to the next.
+    #[serde(default)]
+    pub from_coin: Option<String>,
+    #[serde(default)]
+    pub to_coin: Option<String>,
+    // A coin reference without ":vout" stands for a whole transaction (e.g. funds entering a
+    // CoinJoin, or leaving a service's payout): the graph draws it as the transaction.
+    /// Transaction where the traced funds on this transfer were first mixed with others (its
+    /// amount is then a pro-rata share). `None`: unmixed.
+    #[serde(default)]
+    pub mixed_in: Option<String>,
     /// Traced amount on this edge (not the full output value), base units.
     pub amount: u64,
     pub role: FlowRole,
@@ -134,6 +179,52 @@ pub struct TraceStats {
     pub below_threshold: u64,
     pub peel_steps: u32,
     pub budget_exhausted: bool,
+    /// Address checks that failed (data source error): those branches are "not followed:
+    /// data error", never silently treated as plain addresses.
+    #[serde(default)]
+    pub address_checks_failed: u32,
+    /// Address checks skipped because their budget was used up (only labels and checks
+    /// already made were used there).
+    #[serde(default)]
+    pub address_checks_skipped: u32,
+    /// Transactions fetched to follow peel chains along their change: outside the
+    /// transaction budget (up to `MAX_CHAIN_TXS`), included in `txs_examined`.
+    #[serde(default)]
+    pub chain_txs: u32,
+}
+
+/// A branch smaller than the minimum, not followed (`docs/TRACING.md` §1.3). The largest
+/// are listed so they can be picked up with their own trace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmallBranch {
+    /// Forward: the coin (`txid:vout`). Backward: the output of `txid` whose funding was not
+    /// followed further back.
+    pub txid: String,
+    pub vout: Option<u32>,
+    pub address: Option<Address>,
+    /// Traced amount (sats).
+    pub amount: u64,
+    pub hop: u32,
+    /// Mixing on the way there (amount is then a pro-rata share).
+    pub mixed_in: Option<String>,
+}
+
+/// How many small branches a report lists (largest first); the rest are only counted.
+pub const SMALL_BRANCHES_LISTED: usize = 200;
+
+/// One output of the seed transaction included in the trace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeedOutput {
+    pub txid: String,
+    pub vout: u32,
+    pub address: Option<Address>,
+    /// The output's on-chain value (sats).
+    pub amount: u64,
+    pub time: Option<u64>,
+    /// The part of it that is traced (less than `amount` when continuing with a share; 0 in
+    /// reports made before this field existed: read as `amount`).
+    #[serde(default)]
+    pub traced: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +232,9 @@ pub struct TraceReport {
     pub direction: Direction,
     pub seed: String,
     pub seed_amount: u64,
+    /// The outputs the trace started from (forward) or whose funding it traced (backward).
+    #[serde(default)]
+    pub seed_outputs: Vec<SeedOutput>,
     /// Allocation rule for mixed funds (`docs/TRACING.md` §5).
     pub allocation: String,
     pub min_amount: u64,
@@ -151,6 +245,9 @@ pub struct TraceReport {
     /// Labelled addresses passed through (not endpoints).
     pub labels_seen: Vec<LabelSeen>,
     pub stats: TraceStats,
+    /// The largest branches under the minimum (at most [`SMALL_BRANCHES_LISTED`]).
+    #[serde(default)]
+    pub small_branches: Vec<SmallBranch>,
 }
 
 impl TraceReport {

@@ -1,0 +1,290 @@
+//! ChainTrail desktop app: a Tauri window around the UI in `app/ui`.
+//!
+//! Every command maps one-to-one onto `ct_service::AppService`, with the same names and
+//! request/response shapes as `chaintrail serve`. Commands take one argument named `req`.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ct_service::views::*;
+use ct_service::{AppService, ServiceConfig, ServiceError};
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// Running traces by the id the page gave them, with the flag that stops each. A Stop that
+/// arrives before its trace starts is kept briefly (`EARLY_STOP_KEEP`), marked `early`.
+#[derive(Default)]
+struct TraceRuns(Mutex<HashMap<String, Run>>);
+
+struct Run {
+    stop: Arc<AtomicBool>,
+    early: bool,
+    since: std::time::Instant,
+}
+
+const EARLY_STOP_KEEP: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_RUNS: usize = 1_000;
+
+/// Removes a trace from the registry when its command ends, only if the entry is its own.
+struct Registration<'a> {
+    runs: &'a TraceRuns,
+    id: Option<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            let mut r = self.runs.0.lock().unwrap();
+            if r.get(id).is_some_and(|x| Arc::ptr_eq(&x.stop, &self.stop)) {
+                r.remove(id);
+            }
+        }
+    }
+}
+
+/// Request naming a running trace.
+#[derive(Debug, Deserialize)]
+struct TraceIdRequest {
+    id: String,
+}
+
+/// Request type for commands without parameters.
+#[derive(Debug, Default, Deserialize)]
+struct Empty {}
+
+/// Payload of the `trace_progress` event.
+#[derive(Debug, Clone, Serialize)]
+struct TraceProgress {
+    /// The trace this belongs to (a page may have started a newer one).
+    id: Option<String>,
+    txs_examined: u32,
+    pending: usize,
+    leads: usize,
+}
+
+type Res<T> = Result<T, ServiceError>;
+
+#[tauri::command]
+fn status(service: State<'_, AppService>, req: Empty) -> StatusView {
+    let _ = req;
+    service.status()
+}
+
+#[tauri::command]
+fn resolve(service: State<'_, AppService>, req: ResolveRequest) -> Res<ResolveView> {
+    service.resolve(req)
+}
+
+#[tauri::command]
+async fn btc_address(service: State<'_, AppService>, req: AddressRequest) -> Res<AddressView> {
+    service.btc_address(req).await
+}
+
+#[tauri::command]
+async fn btc_tx(service: State<'_, AppService>, req: TxRequest) -> Res<TxView> {
+    service.btc_tx(req).await
+}
+
+#[tauri::command]
+async fn btc_trace(
+    app: tauri::AppHandle,
+    service: State<'_, AppService>,
+    runs: State<'_, TraceRuns>,
+    req: TraceRequest,
+    id: Option<String>,
+) -> Res<TraceView> {
+    // A Stop that arrived before this command is honoured.
+    let stop = match &id {
+        Some(id) => {
+            let mut r = runs.0.lock().unwrap();
+            match r.get_mut(id) {
+                Some(run) if run.early => {
+                    run.early = false;
+                    run.stop.clone()
+                }
+                _ => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    r.insert(
+                        id.clone(),
+                        Run {
+                            stop: stop.clone(),
+                            early: false,
+                            since: std::time::Instant::now(),
+                        },
+                    );
+                    stop
+                }
+            }
+        }
+        None => Arc::new(AtomicBool::new(false)),
+    };
+    let _registered = Registration {
+        runs: &runs,
+        id: id.clone(),
+        stop: stop.clone(),
+    };
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let progress_id = id.clone();
+    service
+        .btc_trace_stoppable(
+            req,
+            &mut |p: ct_trace::Progress| {
+                // At most ~10 events per second.
+                if last.elapsed() >= std::time::Duration::from_millis(100) {
+                    last = std::time::Instant::now();
+                    let _ = app.emit(
+                        "trace_progress",
+                        TraceProgress {
+                            id: progress_id.clone(),
+                            txs_examined: p.txs_examined,
+                            pending: p.pending,
+                            leads: p.leads,
+                        },
+                    );
+                }
+            },
+            &stop,
+        )
+        .await
+}
+
+/// Stop a running trace: it ends early with what it found.
+#[tauri::command]
+fn trace_stop(runs: State<'_, TraceRuns>, req: TraceIdRequest) {
+    let mut r = runs.0.lock().unwrap();
+    r.retain(|_, run| !run.early || run.since.elapsed() < EARLY_STOP_KEEP);
+    match r.get(&req.id) {
+        Some(run) => run.stop.store(true, Ordering::Relaxed),
+        // Not started yet: remember the Stop for when it does.
+        None if req.id.len() <= 64 && r.len() < MAX_RUNS => {
+            r.insert(
+                req.id,
+                Run {
+                    stop: Arc::new(AtomicBool::new(true)),
+                    early: true,
+                    since: std::time::Instant::now(),
+                },
+            );
+        }
+        None => {}
+    }
+}
+
+#[tauri::command]
+fn label_lookup(service: State<'_, AppService>, req: LabelLookupRequest) -> Res<Vec<LabelView>> {
+    service.label_lookup(req)
+}
+
+#[tauri::command]
+fn label_packs(service: State<'_, AppService>, req: Empty) -> Vec<PackView> {
+    let _ = req;
+    service.label_packs()
+}
+
+#[tauri::command]
+fn label_add(service: State<'_, AppService>, req: AddLabelRequest) -> Res<Vec<LabelView>> {
+    service.label_add(req)
+}
+
+#[tauri::command]
+async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpdateView> {
+    let _ = req;
+    service.update_ofac().await
+}
+
+/// An export to save: the suggested file name and its bytes.
+#[derive(Debug, Deserialize)]
+struct SaveRequest {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// Save an export where the investigator chooses (a save dialog, opening in Downloads).
+/// Returns the path written, or `None` if the dialog was cancelled.
+#[tauri::command]
+async fn save_export(app: tauri::AppHandle, req: SaveRequest) -> Result<Option<String>, String> {
+    // Only a plain file name is suggested: the dialog decides the folder.
+    let name = std::path::Path::new(&req.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("chaintrail-export")
+        .to_string();
+    let mut dialog = app.dialog().file().set_file_name(&name);
+    if let Ok(dir) = app.path().download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(ext) = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
+        dialog = dialog.add_filter(ext.to_uppercase(), &[ext]);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, &req.bytes)
+        .map_err(|e| format!("could not save {}: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Warnings and errors go to `chaintrail.log` in the app's data folder (the window has no
+/// console), so problems such as a data source falling back can be looked up later.
+fn start_log() -> Option<std::path::PathBuf> {
+    let dir = ct_store::app_data_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("chaintrail.log");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .ok()?;
+    tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        .with_writer(std::sync::Mutex::new(file))
+        .with_ansi(false)
+        .with_target(false)
+        .init();
+    Some(path)
+}
+
+fn main() {
+    let log = start_log();
+    let service = match AppService::new(ServiceConfig::default()) {
+        Ok(s) => s,
+        Err(e) => {
+            // Rare: a damaged cache or label file is worked around inside the service.
+            tracing::error!("ChainTrail could not start: {e}");
+            eprintln!(
+                "ChainTrail could not start: {e}{}",
+                log.map(|p| format!(" (details in {})", p.display()))
+                    .unwrap_or_default()
+            );
+            std::process::exit(1);
+        }
+    };
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(service)
+        .manage(TraceRuns::default())
+        .invoke_handler(tauri::generate_handler![
+            save_export,
+            trace_stop,
+            status,
+            resolve,
+            btc_address,
+            btc_tx,
+            btc_trace,
+            label_lookup,
+            label_packs,
+            label_add,
+            update_ofac
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ChainTrail");
+}

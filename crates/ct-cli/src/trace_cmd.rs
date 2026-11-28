@@ -137,6 +137,14 @@ fn render_lead(out: &mut String, n: usize, l: &Lead, seed_amount: u64) -> Result
         Claim::Attribution { url: Some(u), .. } => writeln!(out, "      source  {u}")?,
         _ => {}
     }
+    // A label says who; after mixing, how much is an allocation (inferences say so in their
+    // evidence already).
+    if let (Some(m), false) = (&l.mixed_in, matches!(l.claim, Claim::Inference { .. })) {
+        writeln!(
+            out,
+            "      amount  pro-rata share: the traced funds were mixed with other funds in {m} (an allocation, not an on-chain fact)"
+        )?;
+    }
     Ok(())
 }
 
@@ -178,8 +186,17 @@ fn render(r: &TraceReport, source: &str) -> Result<String> {
     )?;
     writeln!(
         out,
-        "Work      {} transactions, {} address checks via {source}",
-        r.stats.txs_examined, r.stats.addresses_checked
+        "Work      {} transactions{}, {} address checks via {source}",
+        r.stats.txs_examined,
+        if r.stats.chain_txs > 0 {
+            format!(
+                " ({} of them peel-chain steps, outside the transaction budget)",
+                r.stats.chain_txs
+            )
+        } else {
+            String::new()
+        },
+        r.stats.addresses_checked
     )?;
     writeln!(out)?;
 

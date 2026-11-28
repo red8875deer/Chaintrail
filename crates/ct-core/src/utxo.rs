@@ -49,6 +49,10 @@ pub struct TxInput {
     pub script_type: Option<ScriptType>,
     pub is_coinbase: bool,
     pub sequence: u32,
+    /// For a P2WSH (or P2SH-P2WSH) spend: the witness script, as assembly. Identifies e.g.
+    /// 2-of-2 multisig (Lightning channels). `None` when not known (older cached data).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_script: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,13 +96,12 @@ impl UtxoTx {
 
     /// Distinct input addresses, in order of first appearance.
     pub fn input_addresses(&self) -> Vec<&Address> {
-        let mut seen: Vec<&Address> = Vec::new();
-        for a in self.inputs.iter().filter_map(|i| i.address.as_ref()) {
-            if !seen.contains(&a) {
-                seen.push(a);
-            }
-        }
-        seen
+        let mut seen = std::collections::HashSet::new();
+        self.inputs
+            .iter()
+            .filter_map(|i| i.address.as_ref())
+            .filter(|a| seen.insert(*a))
+            .collect()
     }
 
     pub fn amount(&self, sats: u64) -> Amount {

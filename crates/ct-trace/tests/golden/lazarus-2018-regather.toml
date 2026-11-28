@@ -1,0 +1,27 @@
+[case]
+id = "lazarus-2018-regather"
+title = "2018 exchange hack (Lazarus Group): 80 addresses regathered into Address B, not an exchange deposit sweep"
+document = "Verified complaint for forfeiture in rem, United States v. 113 Virtual Currency Accounts, No. 1:20-cv-00606 (D.D.C.), filed 03/02/20, ¶ 44: https://www.justice.gov/opa/press-release/file/1253491/download"
+quote = """¶44: "On July 11, 2018, at 3:35 am, the subjects then had all 80 addresses transfer 3,800 \
+BTC to Address B." "a review of the blockchain shows the 80 addresses sent the BTC as part of \
+a single transaction to Address B." "The subjects began peeling off bitcoin from this large \
+address and sent it in small transactions to two other virtual currency exchanges"."""
+status = """Verified against the complaint (read 2026-11-28) and the chain: transaction \
+7e5e0fe3… (confirmed 2018-07-11 03:45 UTC) spends 79 inputs from 79 addresses and pays exactly \
+3,800 BTC to 3KME5K5k… plus 0.035 BTC change; its largest inputs were funded by one wallet. \
+By shape alone it looks like a service sweeping deposits; the regathering rule \
+(docs/TRACING.md) must follow it so the funds reach Address B and the peel chain."""
+recording = "lazarus-2018-regather.json"
+
+[trace]
+direction = "forward"
+# One of the funding coins, one hop before the 80-address transfer.
+txid = "3edf8a157a63117a37b248c3b249a45bcfcc54f151f9e18afef2164d80bab6c4"
+vout = 0
+max_hops = 3
+max_txs = 10
+
+[[expect]]
+address = "3KME5K5k4Arp1YgDLiB79dS6NAgG5VdFkq"
+min_sats = 34_700_000_000
+why = "¶44: the 80 addresses' 3,800 BTC went to Address B (this coin's share: about 347.7 BTC)"
