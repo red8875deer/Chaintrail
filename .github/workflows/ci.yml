@@ -69,3 +69,12 @@ jobs:
         run: cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
       - name: Desktop shell licences (ADR-0009)
         run: cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml | python3 tools/check_licences.py --allow MPL-2.0
+      - name: Third-party notice shipped with the app is current (ADR-0009)
+        run: |
+          cargo fetch --manifest-path app/src-tauri/Cargo.toml
+          cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml \
+            | python3 tools/third_party_notices.py --npm app/ui > "$RUNNER_TEMP/notices.md"
+          if ! cmp -s app/src-tauri/THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/notices.md"; then
+            echo "app/src-tauri/THIRD_PARTY_NOTICES.md is out of date: regenerate it (see tools/third_party_notices.py)"
+            exit 1
+          fi

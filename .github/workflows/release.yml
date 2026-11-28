@@ -47,5 +47,6 @@ jobs:
           releaseBody: |
             Early test build. The installers are not code-signed yet, so Windows and macOS will
             warn before opening them. See README.md for what this version can do.
+            Third-party licences: THIRD_PARTY_NOTICES.md, installed with the app.
           releaseDraft: true
           prerelease: true

@@ -51,6 +51,8 @@ cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for
 http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
 cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
 (cd app/src-tauri && npx @tauri-apps/cli@2 build --bundles deb)   # Linux installer
+# after any desktop/UI dependency change (CI checks it is current):
+cargo fetch --manifest-path app/src-tauri/Cargo.toml && cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml | python3 tools/third_party_notices.py --npm app/ui > app/src-tauri/THIRD_PARTY_NOTICES.md
 ```
 Linux GUI testing: `xvfb-run` + `import -window root` screenshots; Playwright is pre-installed.
 

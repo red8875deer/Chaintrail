@@ -29,6 +29,10 @@
     "category": "Utility",
     "shortDescription": "Free, open-source cryptocurrency tracing",
     "licenseFile": "../../LICENSE",
+    "resources": {
+      "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../LICENSE": "LICENSE"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
