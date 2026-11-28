@@ -238,7 +238,7 @@ async fn api(
     let result = match command.as_str() {
         "status" => json(s.status()),
         "resolve" => match parse(&body) {
-            Ok(r) => s.resolve(r).and_then(json),
+            Ok(r) => s.resolve(r).await.and_then(json),
             Err(e) => Err(e),
         },
         "btc_address" => match parse(&body) {
@@ -320,6 +320,47 @@ async fn api(
                     None => {}
                 }
                 Ok(serde_json::json!({}))
+            }
+            Err(e) => Err(e),
+        },
+        "account_tx" => match parse(&body) {
+            Ok(r) => s.account_tx(r).await.and_then(json),
+            Err(e) => Err(e),
+        },
+        "account_trace" => match parse(&body) {
+            Ok(r) => {
+                let id = headers
+                    .get(TRACE_ID_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| valid_trace_id(v))
+                    .map(str::to_owned);
+                let run = match &id {
+                    Some(id) => {
+                        let mut t = state.traces.lock().unwrap();
+                        match t.get(id) {
+                            Some(r) if r.early.swap(false, Ordering::Relaxed) => r.clone(),
+                            _ => {
+                                let r = Arc::new(TraceRun::new(false));
+                                t.insert(id.clone(), r.clone());
+                                r
+                            }
+                        }
+                    }
+                    None => Arc::new(TraceRun::new(false)),
+                };
+                let _registered = Registration {
+                    traces: &state.traces,
+                    id: id.clone(),
+                    run: run.clone(),
+                };
+                let progress_run = run.clone();
+                s.account_trace_stoppable(
+                    r,
+                    &mut move |p| *progress_run.progress.lock().unwrap() = Some(p),
+                    &run.stop,
+                )
+                .await
+                .and_then(json)
             }
             Err(e) => Err(e),
         },

@@ -76,8 +76,13 @@ fn status(service: State<'_, AppService>, req: Empty) -> StatusView {
 }
 
 #[tauri::command]
-fn resolve(service: State<'_, AppService>, req: ResolveRequest) -> Res<ResolveView> {
-    service.resolve(req)
+async fn resolve(service: State<'_, AppService>, req: ResolveRequest) -> Res<ResolveView> {
+    service.resolve(req).await
+}
+
+#[tauri::command]
+async fn account_tx(service: State<'_, AppService>, req: AccountTxRequest) -> Res<AccountTxView> {
+    service.account_tx(req).await
 }
 
 #[tauri::command]
@@ -132,6 +137,69 @@ async fn btc_trace(
     let progress_id = id.clone();
     service
         .btc_trace_stoppable(
+            req,
+            &mut |p: ct_trace::Progress| {
+                // At most ~10 events per second.
+                if last.elapsed() >= std::time::Duration::from_millis(100) {
+                    last = std::time::Instant::now();
+                    let _ = app.emit(
+                        "trace_progress",
+                        TraceProgress {
+                            id: progress_id.clone(),
+                            txs_examined: p.txs_examined,
+                            pending: p.pending,
+                            leads: p.leads,
+                        },
+                    );
+                }
+            },
+            &stop,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn account_trace(
+    app: tauri::AppHandle,
+    service: State<'_, AppService>,
+    runs: State<'_, TraceRuns>,
+    req: AccountTraceRequest,
+    id: Option<String>,
+) -> Res<AccountTraceView> {
+    // A Stop that arrived before this command is honoured.
+    let stop = match &id {
+        Some(id) => {
+            let mut r = runs.0.lock().unwrap();
+            match r.get_mut(id) {
+                Some(run) if run.early => {
+                    run.early = false;
+                    run.stop.clone()
+                }
+                _ => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    r.insert(
+                        id.clone(),
+                        Run {
+                            stop: stop.clone(),
+                            early: false,
+                            since: std::time::Instant::now(),
+                        },
+                    );
+                    stop
+                }
+            }
+        }
+        None => Arc::new(AtomicBool::new(false)),
+    };
+    let _registered = Registration {
+        runs: &runs,
+        id: id.clone(),
+        stop: stop.clone(),
+    };
+    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let progress_id = id.clone();
+    service
+        .account_trace_stoppable(
             req,
             &mut |p: ct_trace::Progress| {
                 // At most ~10 events per second.
@@ -280,6 +348,8 @@ fn main() {
             btc_address,
             btc_tx,
             btc_trace,
+            account_tx,
+            account_trace,
             label_lookup,
             label_packs,
             label_add,

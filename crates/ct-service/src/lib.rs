@@ -14,8 +14,9 @@ use ct_core::time::format_utc;
 use ct_core::{Address, Chain, ScriptType};
 use ct_heuristics::btc::{TxShape, classify, detect_change, is_peel_step};
 use ct_labels::{LabelIndex, LabelRecord};
-use ct_providers::BitcoinProvider;
+use ct_providers::account::normalize_tx_hash;
 use ct_providers::bitcoin::normalize_txid;
+use ct_providers::{AccountProvider, BitcoinProvider, ProviderError};
 use ct_trace::{Progress, Seed, TraceConfig};
 
 pub use error::{ErrorKind, Result, ServiceError};
@@ -34,6 +35,8 @@ pub struct ServiceConfig {
 
 pub struct AppService {
     provider: Box<dyn BitcoinProvider>,
+    /// Ethereum and Tron sources, one per chain.
+    accounts: Vec<Box<dyn AccountProvider>>,
     labels: RwLock<Arc<LabelIndex>>,
     config: ServiceConfig,
     cache_path: Option<PathBuf>,
@@ -83,11 +86,28 @@ impl AppService {
         let (index, problems) = labels::load_index(config.extra_labels.as_deref())?;
         Ok(AppService {
             provider,
+            accounts: Vec::new(),
             labels: RwLock::new(Arc::new(index)),
             config,
             cache_path,
             warnings: RwLock::new(problems),
         })
+    }
+
+    /// Adds (or replaces) the source for an account chain (Ethereum, Tron).
+    pub fn with_account_provider(mut self, provider: Box<dyn AccountProvider>) -> Self {
+        let chain = provider.chain();
+        self.accounts.retain(|p| p.chain() != chain);
+        self.accounts.push(provider);
+        self
+    }
+
+    fn account_provider(&self, chain: Chain) -> Result<&dyn AccountProvider> {
+        self.accounts
+            .iter()
+            .find(|p| p.chain() == chain)
+            .map(|p| p.as_ref())
+            .ok_or_else(|| ServiceError::invalid(format!("{chain} is not available in this build")))
     }
 
     fn labels(&self) -> Arc<LabelIndex> {
@@ -123,20 +143,56 @@ impl AppService {
         }
     }
 
-    /// Work out whether the user pasted an address or a transaction id.
-    pub fn resolve(&self, req: ResolveRequest) -> Result<ResolveView> {
+    /// Work out whether the user pasted an address or a transaction id, and on which chain.
+    /// Bitcoin and Tron transaction ids look alike (64 hex characters): Bitcoin is asked
+    /// first, then Tron.
+    pub async fn resolve(&self, req: ResolveRequest) -> Result<ResolveView> {
         let q = req.query.trim();
-        if q.len() == 64 && q.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        if let Some(body) = q.strip_prefix("0x").or_else(|| q.strip_prefix("0X"))
+            && hex64(body)
+        {
             return Ok(ResolveView::Transaction {
-                txid: q.to_ascii_lowercase(),
+                txid: normalize_tx_hash(Chain::Ethereum, q)?,
+                chain: Chain::Ethereum,
             });
+        }
+        if hex64(q) {
+            let id = q.to_ascii_lowercase();
+            let bitcoin = self.provider.tx(&id).await;
+            let tron = match (&bitcoin, self.account_provider(Chain::Tron)) {
+                (Err(ProviderError::NotFound(_)), Ok(tron)) => Some(tron.tx(&id).await),
+                _ => None,
+            };
+            return match (bitcoin, tron) {
+                (Ok(_), _) => Ok(ResolveView::Transaction {
+                    txid: id,
+                    chain: Chain::Bitcoin,
+                }),
+                (_, Some(Ok(_))) => Ok(ResolveView::Transaction {
+                    txid: id,
+                    chain: Chain::Tron,
+                }),
+                (Err(ProviderError::NotFound(_)), Some(Err(ProviderError::NotFound(_))))
+                | (Err(ProviderError::NotFound(_)), None) => Err(ServiceError::new(
+                    ErrorKind::NotFound,
+                    "No Bitcoin or Tron transaction has this id.",
+                )),
+                // A source could not answer: Bitcoin, as the transaction page will say if
+                // it is not there.
+                _ => Ok(ResolveView::Transaction {
+                    txid: id,
+                    chain: Chain::Bitcoin,
+                }),
+            };
         }
         let address = Address::detect(q).map_err(|e| {
             ServiceError::invalid(format!("Not a transaction id or a supported address ({e})"))
         })?;
         Ok(ResolveView::Address {
             chain: address.chain(),
-            supported: address.chain() == Chain::Bitcoin,
+            supported: address.chain() == Chain::Bitcoin
+                || self.account_provider(address.chain()).is_ok(),
             address: address.to_string(),
         })
     }
@@ -312,6 +368,132 @@ impl AppService {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         Ok(TraceView {
+            report,
+            graph,
+            generated_at,
+        })
+    }
+
+    /// An Ethereum or Tron transaction with every value movement in it.
+    pub async fn account_tx(&self, req: AccountTxRequest) -> Result<AccountTxView> {
+        let p = self.account_provider(req.chain)?;
+        let hash = normalize_tx_hash(req.chain, &req.hash)?;
+        let tx = p.tx(&hash).await?;
+        let labels = self.labels();
+        let label_of = |a: &Address| labels.all(a).into_iter().next().map(label_view);
+        Ok(AccountTxView {
+            chain: tx.chain,
+            hash: tx.hash.clone(),
+            block: tx.block.clone(),
+            success: tx.success,
+            from: tx.from.to_string(),
+            to: tx.to.as_ref().map(ToString::to_string),
+            from_label: label_of(&tx.from),
+            to_label: tx.to.as_ref().and_then(label_of),
+            fee: tx.fee,
+            fee_asset: AssetView::from(&ct_core::Asset::native(tx.chain)),
+            method: tx.method.clone(),
+            transfers: tx
+                .transfers
+                .iter()
+                .map(|t| TransferView {
+                    index: t.index,
+                    kind: t.kind,
+                    from: t.from.to_string(),
+                    to: t.to.to_string(),
+                    from_label: label_of(&t.from),
+                    to_label: label_of(&t.to),
+                    asset: AssetView::from(&t.asset),
+                    amount: t.amount.raw,
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn account_trace(
+        &self,
+        req: AccountTraceRequest,
+        progress: &mut (dyn FnMut(Progress) + Send),
+    ) -> Result<AccountTraceView> {
+        let p = self.account_provider(req.chain)?;
+        self.account_trace_with(p, req, progress).await
+    }
+
+    /// As [`Self::account_trace`]; setting `stop` ends the trace early with what was found.
+    pub async fn account_trace_stoppable(
+        &self,
+        req: AccountTraceRequest,
+        progress: &mut (dyn FnMut(Progress) + Send),
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<AccountTraceView> {
+        let p = self.account_provider(req.chain)?;
+        let stoppable = StopAccount { inner: p, stop };
+        self.account_trace_with(&stoppable, req, progress).await
+    }
+
+    /// Runs an account trace on a given source (the stoppable wrapper, a replay).
+    pub async fn account_trace_with(
+        &self,
+        provider: &dyn AccountProvider,
+        req: AccountTraceRequest,
+        progress: &mut (dyn FnMut(Progress) + Send),
+    ) -> Result<AccountTraceView> {
+        use ct_trace::account::{AccountSeed, AccountTraceConfig, trace_account};
+        let chain = req.chain;
+        let units = |s: &Option<String>, what: &str| -> Result<Option<u128>> {
+            match s.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => Ok(None),
+                Some(v) => v.parse::<u128>().map(Some).map_err(|_| {
+                    ServiceError::invalid(format!("{what} must be a whole number of base units"))
+                }),
+            }
+        };
+        let token = match req
+            .token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => None,
+            Some(t) => Some(Address::parse(chain, t)?),
+        };
+        let seed = AccountSeed {
+            tx_hash: normalize_tx_hash(chain, &req.hash)?,
+            to: Address::parse(chain, req.to.trim())?,
+            token,
+        };
+        let defaults = AccountTraceConfig::default();
+        let config = AccountTraceConfig {
+            direction: req.direction,
+            max_hops: req.max_hops.unwrap_or(defaults.max_hops).clamp(1, 100),
+            max_addresses: req
+                .max_addresses
+                .unwrap_or(defaults.max_addresses)
+                .clamp(1, 2_000),
+            max_history: req
+                .max_history
+                .unwrap_or(defaults.max_history)
+                .clamp(10, 100_000),
+            min_amount: units(&req.min_units, "The minimum")?,
+            rule: req.rule.unwrap_or_default(),
+            check_addresses: req.check_addresses.unwrap_or(true),
+            seed_share: units(&req.share_units, "The share to follow")?.filter(|s| *s > 0),
+            mixed_in: req
+                .mixed_in
+                .as_deref()
+                .map(|m| normalize_tx_hash(chain, m))
+                .transpose()?,
+            continued_from: req.continued_from.clone(),
+            ..defaults
+        };
+        let labels = self.labels();
+        let report = trace_account(provider, labels.as_ref(), seed, config, progress).await?;
+        let graph = ct_trace::account::graph::build(&report);
+        let generated_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Ok(AccountTraceView {
             report,
             graph,
             generated_at,
@@ -532,6 +714,68 @@ fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_s
     None
 }
 
+/// An account source that gives up as soon as `stop` is set, also mid-request: the trace
+/// then reports the branches still open as stopped.
+struct StopAccount<'a> {
+    inner: &'a dyn AccountProvider,
+    stop: &'a std::sync::atomic::AtomicBool,
+}
+
+impl StopAccount<'_> {
+    async fn guard<T>(
+        &self,
+        call: impl std::future::Future<Output = std::result::Result<T, ProviderError>>,
+    ) -> std::result::Result<T, ProviderError> {
+        use std::sync::atomic::Ordering;
+        let stopped = || self.stop.load(Ordering::Relaxed);
+        if stopped() {
+            return Err(ProviderError::Cancelled);
+        }
+        let watch = async {
+            while !stopped() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::select! {
+            r = call => match r {
+                Err(_) if stopped() => Err(ProviderError::Cancelled),
+                r => r,
+            },
+            () = watch => Err(ProviderError::Cancelled),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AccountProvider for StopAccount<'_> {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn chain(&self) -> Chain {
+        self.inner.chain()
+    }
+    async fn tip_height(&self) -> std::result::Result<u64, ProviderError> {
+        self.guard(self.inner.tip_height()).await
+    }
+    async fn account(
+        &self,
+        address: &Address,
+    ) -> std::result::Result<ct_core::AccountSummary, ProviderError> {
+        self.guard(self.inner.account(address)).await
+    }
+    async fn history(
+        &self,
+        address: &Address,
+        token: Option<&Address>,
+        cursor: Option<&str>,
+    ) -> std::result::Result<ct_core::HistoryPage, ProviderError> {
+        self.guard(self.inner.history(address, token, cursor)).await
+    }
+    async fn tx(&self, hash: &str) -> std::result::Result<ct_core::AccountTx, ProviderError> {
+        self.guard(self.inner.tx(hash)).await
+    }
+}
+
 pub fn date(unix: u64) -> String {
     format_utc(unix)
 }
@@ -603,17 +847,39 @@ mod tests {
         .unwrap()
     }
 
-    #[test]
-    fn resolves_queries() {
+    #[tokio::test]
+    async fn resolves_queries() {
         let s = service();
+        // A Bitcoin transaction the source knows.
         assert!(matches!(
-            s.resolve(ResolveRequest { query: format!(" {} ", "A".repeat(64)) }).unwrap(),
-            ResolveView::Transaction { txid } if txid == "a".repeat(64)
+            s.resolve(ResolveRequest { query: format!(" {} ", txid(1).to_uppercase()) }).await.unwrap(),
+            ResolveView::Transaction { txid: t, chain: Chain::Bitcoin } if t == txid(1)
         ));
+        // 0x + 64 hex: Ethereum.
+        assert!(matches!(
+            s.resolve(ResolveRequest {
+                query: format!("0x{}", "A".repeat(64))
+            })
+            .await
+            .unwrap(),
+            ResolveView::Transaction {
+                chain: Chain::Ethereum,
+                ..
+            }
+        ));
+        // Unknown on Bitcoin, no Tron source in this test: not found.
+        assert!(
+            s.resolve(ResolveRequest {
+                query: "b".repeat(64)
+            })
+            .await
+            .is_err()
+        );
         assert!(matches!(
             s.resolve(ResolveRequest {
                 query: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t".into()
             })
+            .await
             .unwrap(),
             ResolveView::Address {
                 supported: false,
@@ -624,9 +890,89 @@ mod tests {
             .resolve(ResolveRequest {
                 query: "hello".into(),
             })
+            .await
             .unwrap_err();
         assert_eq!(err.kind, ErrorKind::InvalidInput);
         assert!(s.status().labelled_addresses > 40_000);
+    }
+
+    #[tokio::test]
+    async fn account_tx_and_trace_views() {
+        use ct_trace::account::testing::{MemoryAccount, atx, eth, ether, hash, token};
+        let tok = token(500);
+        let p = MemoryAccount::new([
+            atx(
+                1,
+                100,
+                0,
+                &eth(1),
+                21_000,
+                &[(eth(1), eth(2), tok.clone(), 5_000_000)],
+            ),
+            atx(
+                2,
+                101,
+                0,
+                &eth(2),
+                21_000,
+                &[(eth(2), eth(3), tok.clone(), 5_000_000)],
+            ),
+            atx(
+                3,
+                102,
+                0,
+                &eth(4),
+                0,
+                &[(eth(4), eth(5), ether(), 10u128.pow(20))],
+            ),
+        ]);
+        let s = service().with_account_provider(Box::new(p));
+        let v = s
+            .account_tx(AccountTxRequest {
+                chain: Chain::Ethereum,
+                hash: hash(1).to_uppercase().replace("0X", "0x"),
+            })
+            .await
+            .unwrap();
+        assert_eq!(v.transfers.len(), 1);
+        assert_eq!(v.transfers[0].asset.symbol, "TOK");
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(json.contains("\"amount\":\"5000000\""), "{json}");
+        let req = |to: u16, token: Option<String>, tx: u32| AccountTraceRequest {
+            chain: Chain::Ethereum,
+            hash: hash(tx),
+            to: eth(to).to_string(),
+            token,
+            direction: ct_trace::Direction::Forward,
+            max_hops: None,
+            max_addresses: None,
+            max_history: None,
+            min_units: Some("1".into()),
+            rule: None,
+            check_addresses: Some(true),
+            share_units: None,
+            mixed_in: None,
+            continued_from: None,
+        };
+        let t = s
+            .account_trace(req(2, Some(eth(500).to_string()), 1), &mut |_| {})
+            .await
+            .unwrap();
+        assert_eq!(t.report.seed_amount, 5_000_000);
+        assert_eq!(t.report.leads[0].address, Some(eth(3)));
+        assert!(!t.graph.edges.is_empty());
+        // 100 ETH in wei does not fit a JavaScript number: written as a string.
+        let t = s.account_trace(req(5, None, 3), &mut |_| {}).await.unwrap();
+        let json = serde_json::to_string(&t).unwrap();
+        assert!(json.contains("\"seed_amount\":\"100000000000000000000\""));
+        // Bad input is refused with a clear message.
+        let mut bad = req(2, None, 1);
+        bad.min_units = Some("0.5".into());
+        assert!(s.account_trace(bad, &mut |_| {}).await.is_err());
+        let mut tron = req(2, None, 1);
+        tron.chain = Chain::Tron;
+        let e = s.account_trace(tron, &mut |_| {}).await.unwrap_err();
+        assert!(e.message.contains("not available"), "{}", e.message);
     }
 
     #[tokio::test]
