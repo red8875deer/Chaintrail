@@ -4,11 +4,13 @@
 //! `ct-core` types. Sources are free public APIs by default (see `docs/DATA_SOURCES.md`);
 //! every adapter takes a base URL so a self-hosted node can be used instead.
 
+pub mod account;
 pub mod bitcoin;
 pub mod error;
 pub mod esplora;
 pub mod http;
 
+pub use account::AccountProvider;
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
