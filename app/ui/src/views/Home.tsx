@@ -26,6 +26,16 @@ const EXAMPLES = [
       run: true,
     },
   },
+  {
+    title: "Lazarus Group exchange hack, July 2018",
+    text: "Follow 3,800 BTC down an automated peel chain into the launderers' exchange accounts, which OFAC later listed (forfeiture complaint 1:20-cv-00606, ¶ 44). About a minute the first time.",
+    params: {
+      txid: "7e5e0fe385dc7d1659b4cb091229ce697efb551faf26a036ea5d2a414617d3a8",
+      vout: 1,
+      direction: "forward" as const,
+      run: true,
+    },
+  },
 ];
 
 export function Home() {
