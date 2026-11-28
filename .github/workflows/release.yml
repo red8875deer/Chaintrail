@@ -40,7 +40,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: app
+          # Run the Tauri CLI from the shell's folder, as locally: from `app` it would take
+          # `app/ui` as the frontend folder and `npm --prefix ui` would point to app/ui/ui.
+          projectPath: app/src-tauri
           tauriScript: npx --yes @tauri-apps/cli@2.12.6
           tagName: v__VERSION__
           releaseName: ChainTrail v__VERSION__

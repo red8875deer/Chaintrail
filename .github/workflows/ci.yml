@@ -67,6 +67,11 @@ jobs:
           workspaces: app/src-tauri
       - name: Desktop shell lint and build
         run: cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings
+      - name: Linux installer builds the way the release workflow builds it
+        working-directory: app/src-tauri
+        run: |
+          npx --yes @tauri-apps/cli@2.12.6 build --bundles deb
+          dpkg-deb -c target/release/bundle/deb/*.deb | grep -q THIRD_PARTY_NOTICES.md
       - name: Desktop shell licences (ADR-0009)
         run: cargo metadata --format-version 1 --manifest-path app/src-tauri/Cargo.toml | python3 tools/check_licences.py --allow MPL-2.0
       - name: Third-party notice shipped with the app is current (ADR-0009)
