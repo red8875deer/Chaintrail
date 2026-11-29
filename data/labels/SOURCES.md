@@ -135,6 +135,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `polygon-bridge` | 15 | 0 | bridge | 2026-11-18 | https://static.polygon.technology/network/mainnet/v1/index.json | maticnetwork/static (MIT (package.json)) |
 | `zksync-bridge` | 6 | 0 | bridge | 2026-11-23 | https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses | matter-labs/zksync-docs (MIT or Apache-2.0) |
 | `linea-bridge` | 2 | 0 | bridge | 2026-11-24 | https://docs.linea.build/network/build/contracts | Consensys/doc.linea (Apache-2.0) |
+| `scroll-bridge` | 8 | 0 | bridge | 2026-06-09 | https://docs.scroll.io/en/developers/scroll-contracts/ | scroll-tech/scroll-documentation (MIT) |
 
 ### Official sources considered and not used
 
