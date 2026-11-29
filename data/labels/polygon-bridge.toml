@@ -2,7 +2,7 @@
 [pack]
 id = "polygon-bridge"
 title = "Polygon PoS, Plasma and FxPortal bridges on Ethereum"
-source = "https://static.polygon.technology/network/mainnet/v1/index.json"
+source = "https://github.com/maticnetwork/static/blob/b08db112c71034758977c12eb6931c6d3a59a4a1/network/mainnet/v1/index.json"
 publisher = "Polygon Labs"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from maticnetwork/static (MIT (package.json))"
 as_of = "2026-11-18"

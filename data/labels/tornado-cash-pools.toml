@@ -2,7 +2,7 @@
 [pack]
 id = "tornado-cash-pools"
 title = "Tornado Cash pools on Ethereum"
-source = "https://github.com/tornadocash/tornado-cli/blob/master/config.js"
+source = "https://github.com/tornadocash/tornado-cli/blob/378ddf8b8b92a4924037d7b64a94dbfd5a7dd6e8/config.js"
 publisher = "Tornado Cash"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from tornadocash/tornado-cli (ISC (package.json))"
 as_of = "2022-07-02"

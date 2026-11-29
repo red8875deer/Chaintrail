@@ -2,7 +2,7 @@
 [pack]
 id = "base-bridge"
 title = "Base canonical bridge on Ethereum"
-source = "https://github.com/base/contract-deployments/blob/main/config/mainnet.env"
+source = "https://github.com/base/contract-deployments/blob/e6797dfd6ac03b35d0ddd7eb369ab94bbc5fcd31/config/mainnet.env"
 publisher = "Base"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from base/contract-deployments (MIT)"
 as_of = "2026-11-05"

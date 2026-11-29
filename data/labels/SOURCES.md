@@ -122,23 +122,23 @@ was checked to be a contract on its chain (`--check-chain`).
 
 | Pack | Ethereum | Tron | Category | As of | Source | Read from (licence) |
 |---|---:|---:|---|---|---|---|
-| `uniswap` | 16 | 0 | dex | 2026-11-24 | https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments | Uniswap/docs (MIT) |
-| `1inch` | 2 | 0 | dex | 2026-09-24 | https://github.com/1inch/limit-order-protocol#deployments--audits-limit-orders-protocol-v4 | 1inch/1inch-docs (no licence file), 1inch/limit-order-protocol (MIT) |
-| `0x-protocol` | 3 | 0 | dex | 2026-11-25 | https://github.com/0xProject/protocol/blob/development/packages/contract-addresses/addresses.json | 0xProject/0x-settler (MIT), 0xProject/protocol (Apache-2.0) |
-| `curve` | 4 | 0 | dex | 2026-02-26 | https://docs.curve.finance/references/deployed-contracts/ | CurveDocs/curve-docs (no licence file) |
-| `balancer` | 2 | 0 | dex | 2026-09-04 | https://docs.balancer.fi/concepts/governance/voting.html | balancer/docs-v3 (MIT (package.json)) |
-| `cow-protocol` | 2 | 0 | dex | 2026-11-26 | https://docs.cow.fi/cow-protocol/reference/contracts/core | cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi) |
-| `velora` | 5 | 0 | dex | 2026-10-22 | https://velora.xyz/docs/resources/chains-and-contracts | VeloraDEX/docs (MIT) |
-| `sunswap` | 0 | 22 | dex | 2026-09-23 | https://github.com/sun-protocol/smart-exchange-router/blob/main/scripts/config.js | sun-protocol/smart-exchange-router (ISC (package.json)) |
-| `base-bridge` | 4 | 0 | bridge | 2026-11-05 | https://github.com/base/contract-deployments/blob/main/config/mainnet.env | base/contract-deployments (MIT) |
-| `arbitrum-bridge` | 16 | 0 | bridge | 2026-11-25 | https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses | OffchainLabs/arbitrum-docs (no licence file) |
-| `polygon-bridge` | 15 | 0 | bridge | 2026-11-18 | https://static.polygon.technology/network/mainnet/v1/index.json | maticnetwork/static (MIT (package.json)) |
-| `zksync-bridge` | 6 | 0 | bridge | 2026-11-23 | https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses | matter-labs/zksync-docs (MIT or Apache-2.0) |
-| `linea-bridge` | 2 | 0 | bridge | 2026-11-24 | https://docs.linea.build/network/build/contracts | Consensys/doc.linea (Apache-2.0) |
-| `scroll-bridge` | 8 | 0 | bridge | 2026-06-09 | https://docs.scroll.io/en/developers/scroll-contracts/ | scroll-tech/scroll-documentation (MIT) |
-| `wormhole` | 3 | 0 | bridge | 2026-10-27 | https://wormhole.com/docs/products/reference/contract-addresses/ | wormhole-foundation/wormhole-sdk-ts (Apache-2.0) |
-| `bttc-bridge` | 6 | 6 | bridge | 2025-07-16 | https://doc.bt.io/docs/smartcontract/genesis-contracts | bttcprotocol/bttc-docs (no licence file) |
-| `tornado-cash-pools` | 20 | 0 | mixer | 2022-07-02 | https://github.com/tornadocash/tornado-cli/blob/master/config.js | tornadocash/tornado-cli (ISC (package.json)) |
+| `uniswap` | 16 | 0 | dex | 2026-11-24 | https://github.com/Uniswap/docs/blob/54f3200b76e2e01646c41c9b484600d1fd355c6b/content/protocols/v2/deployments.mdx | Uniswap/docs (MIT) |
+| `1inch` | 2 | 0 | dex | 2026-09-24 | https://github.com/1inch/limit-order-protocol/blob/50bd1300315606a3d32e9021898374c9d0dc2335/README.md | 1inch/1inch-docs (no licence file), 1inch/limit-order-protocol (MIT) |
+| `0x-protocol` | 3 | 0 | dex | 2026-11-25 | https://github.com/0xProject/protocol/blob/2c8e51e36ccbafa39f7c9003f4087710665acb02/packages/contract-addresses/addresses.json | 0xProject/0x-settler (MIT), 0xProject/protocol (Apache-2.0) |
+| `curve` | 4 | 0 | dex | 2026-02-26 | https://github.com/CurveDocs/curve-docs/blob/dbe555e1baba1cc78645c24d860c16e87d0dab58/docs/deployments/deployment-data.json | CurveDocs/curve-docs (no licence file) |
+| `balancer` | 2 | 0 | dex | 2026-09-04 | https://github.com/balancer/docs-v3/blob/8e5da8c5b3b119a94916f3a6bfef824125334186/docs/concepts/governance/voting.md | balancer/docs-v3 (MIT (package.json)) |
+| `cow-protocol` | 2 | 0 | dex | 2026-11-26 | https://github.com/cowprotocol/docs/blob/7d3d3ba29515eb8778bd5b8e060202373c704798/docs/cow-protocol/reference/contracts/core/README.mdx | cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi) |
+| `velora` | 5 | 0 | dex | 2026-10-22 | https://github.com/VeloraDEX/docs/blob/1bed0fde553fe226795e761d4264930b7d3f98a0/resources/contracts.json | VeloraDEX/docs (MIT) |
+| `sunswap` | 0 | 22 | dex | 2026-09-23 | https://github.com/sun-protocol/smart-exchange-router/blob/75afa0d390f5d82c76be7a40a3692fdeea84676f/scripts/config.js | sun-protocol/smart-exchange-router (ISC (package.json)) |
+| `base-bridge` | 4 | 0 | bridge | 2026-11-05 | https://github.com/base/contract-deployments/blob/e6797dfd6ac03b35d0ddd7eb369ab94bbc5fcd31/config/mainnet.env | base/contract-deployments (MIT) |
+| `arbitrum-bridge` | 16 | 0 | bridge | 2026-11-25 | https://github.com/OffchainLabs/arbitrum-docs/blob/70c6d8ad7971d916caa0b93ea39119c7429a4dca/content/partials/_reference-arbitrum-contract-addresses-partial.mdx | OffchainLabs/arbitrum-docs (no licence file) |
+| `polygon-bridge` | 15 | 0 | bridge | 2026-11-18 | https://github.com/maticnetwork/static/blob/b08db112c71034758977c12eb6931c6d3a59a4a1/network/mainnet/v1/index.json | maticnetwork/static (MIT (package.json)) |
+| `zksync-bridge` | 6 | 0 | bridge | 2026-11-23 | https://github.com/matter-labs/zksync-docs/blob/feab31ca1cfc4a69f87e9402f25dc6c1f151dc16/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md | matter-labs/zksync-docs (MIT or Apache-2.0) |
+| `linea-bridge` | 2 | 0 | bridge | 2026-11-24 | https://github.com/Consensys/doc.linea/blob/7f836863d6baa318e7e19ad3a4c1a18322d432e5/docs/network/build/contracts.mdx | Consensys/doc.linea (Apache-2.0) |
+| `scroll-bridge` | 8 | 0 | bridge | 2026-06-09 | https://github.com/scroll-tech/scroll-documentation/blob/762fb923680aaea700ced619a88483a7005c4f9b/src/content/docs/en/developers/scroll-contracts.mdx | scroll-tech/scroll-documentation (MIT) |
+| `wormhole` | 3 | 0 | bridge | 2026-10-27 | https://github.com/wormhole-foundation/wormhole-sdk-ts/blob/2a8ea439ef7c928aa0d0d139ec008c1a11909b2a/core/base/src/constants/contracts/core.ts | wormhole-foundation/wormhole-sdk-ts (Apache-2.0) |
+| `bttc-bridge` | 6 | 6 | bridge | 2025-07-16 | https://github.com/bttcprotocol/bttc-docs/blob/2acf905929f55a267898198035923d9194138704/docs/smartcontract/genesis-contracts.md | bttcprotocol/bttc-docs (no licence file) |
+| `tornado-cash-pools` | 20 | 0 | mixer | 2022-07-02 | https://github.com/tornadocash/tornado-cli/blob/378ddf8b8b92a4924037d7b64a94dbfd5a7dd6e8/config.js | tornadocash/tornado-cli (ISC (package.json)) |
 | `tether-usdt-issuer` | 1 | 1 | exchange | 2026-11-28 | https://eth.blockscout.com/address/0xdac17f958d2ee523a2206206994597c13d831ec7?tab=read_contract | Ledger data (public): owner() of the USDT token contracts |
 
 ### Official sources considered and not used

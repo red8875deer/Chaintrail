@@ -2,7 +2,7 @@
 [pack]
 id = "uniswap"
 title = "Uniswap contracts on Ethereum"
-source = "https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments"
+source = "https://github.com/Uniswap/docs/blob/54f3200b76e2e01646c41c9b484600d1fd355c6b/content/protocols/v2/deployments.mdx"
 publisher = "Uniswap Labs"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from Uniswap/docs (MIT)"
 as_of = "2026-11-24"

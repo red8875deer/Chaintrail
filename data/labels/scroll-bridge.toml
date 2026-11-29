@@ -2,7 +2,7 @@
 [pack]
 id = "scroll-bridge"
 title = "Scroll canonical bridge on Ethereum"
-source = "https://docs.scroll.io/en/developers/scroll-contracts/"
+source = "https://github.com/scroll-tech/scroll-documentation/blob/762fb923680aaea700ced619a88483a7005c4f9b/src/content/docs/en/developers/scroll-contracts.mdx"
 publisher = "Scroll"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from scroll-tech/scroll-documentation (MIT)"
 as_of = "2026-06-09"

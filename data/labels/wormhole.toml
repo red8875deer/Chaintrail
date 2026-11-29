@@ -2,7 +2,7 @@
 [pack]
 id = "wormhole"
 title = "Wormhole contracts on Ethereum"
-source = "https://wormhole.com/docs/products/reference/contract-addresses/"
+source = "https://github.com/wormhole-foundation/wormhole-sdk-ts/blob/2a8ea439ef7c928aa0d0d139ec008c1a11909b2a/core/base/src/constants/contracts/core.ts"
 publisher = "Wormhole Foundation"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from wormhole-foundation/wormhole-sdk-ts (Apache-2.0)"
 as_of = "2026-10-27"

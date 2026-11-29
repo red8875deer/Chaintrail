@@ -2,7 +2,7 @@
 [pack]
 id = "zksync-bridge"
 title = "ZKsync bridges on Ethereum"
-source = "https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses"
+source = "https://github.com/matter-labs/zksync-docs/blob/feab31ca1cfc4a69f87e9402f25dc6c1f151dc16/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md"
 publisher = "Matter Labs"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from matter-labs/zksync-docs (MIT or Apache-2.0)"
 as_of = "2026-11-23"

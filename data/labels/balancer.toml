@@ -2,7 +2,7 @@
 [pack]
 id = "balancer"
 title = "Balancer vaults on Ethereum"
-source = "https://docs.balancer.fi/concepts/governance/voting.html"
+source = "https://github.com/balancer/docs-v3/blob/8e5da8c5b3b119a94916f3a6bfef824125334186/docs/concepts/governance/voting.md"
 publisher = "Balancer"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from balancer/docs-v3 (MIT (package.json))"
 as_of = "2026-09-04"

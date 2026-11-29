@@ -2,7 +2,7 @@
 [pack]
 id = "cow-protocol"
 title = "CoW Protocol settlement on Ethereum"
-source = "https://docs.cow.fi/cow-protocol/reference/contracts/core"
+source = "https://github.com/cowprotocol/docs/blob/7d3d3ba29515eb8778bd5b8e060202373c704798/docs/cow-protocol/reference/contracts/core/README.mdx"
 publisher = "CoW DAO"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi)"
 as_of = "2026-11-26"

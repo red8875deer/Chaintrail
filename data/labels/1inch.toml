@@ -2,7 +2,7 @@
 [pack]
 id = "1inch"
 title = "1inch aggregation routers on Ethereum"
-source = "https://github.com/1inch/limit-order-protocol#deployments--audits-limit-orders-protocol-v4"
+source = "https://github.com/1inch/limit-order-protocol/blob/50bd1300315606a3d32e9021898374c9d0dc2335/README.md"
 publisher = "1inch"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from 1inch/1inch-docs (no licence file), 1inch/limit-order-protocol (MIT)"
 as_of = "2026-09-24"

@@ -2,7 +2,7 @@
 [pack]
 id = "bttc-bridge"
 title = "BitTorrent Chain (BTTC) bridge on Tron and Ethereum"
-source = "https://doc.bt.io/docs/smartcontract/genesis-contracts"
+source = "https://github.com/bttcprotocol/bttc-docs/blob/2acf905929f55a267898198035923d9194138704/docs/smartcontract/genesis-contracts.md"
 publisher = "BitTorrent Chain"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from bttcprotocol/bttc-docs (no licence file)"
 as_of = "2025-07-16"

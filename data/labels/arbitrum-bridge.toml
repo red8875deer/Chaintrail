@@ -2,7 +2,7 @@
 [pack]
 id = "arbitrum-bridge"
 title = "Arbitrum One and Nova canonical bridges on Ethereum"
-source = "https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses"
+source = "https://github.com/OffchainLabs/arbitrum-docs/blob/70c6d8ad7971d916caa0b93ea39119c7429a4dca/content/partials/_reference-arbitrum-contract-addresses-partial.mdx"
 publisher = "Offchain Labs"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from OffchainLabs/arbitrum-docs (no licence file)"
 as_of = "2026-11-25"

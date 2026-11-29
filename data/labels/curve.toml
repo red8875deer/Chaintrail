@@ -2,7 +2,7 @@
 [pack]
 id = "curve"
 title = "Curve routers and zaps on Ethereum"
-source = "https://docs.curve.finance/references/deployed-contracts/"
+source = "https://github.com/CurveDocs/curve-docs/blob/dbe555e1baba1cc78645c24d860c16e87d0dab58/docs/deployments/deployment-data.json"
 publisher = "Curve Finance"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from CurveDocs/curve-docs (no licence file)"
 as_of = "2026-02-26"

@@ -15,8 +15,9 @@ itself. Explorer label pages are never used. Only contract addresses and contrac
 taken (public facts). Sources are chosen so that their terms allow reuse: the protocol's
 documentation or a permissively licensed official repository; a deployment list that only
 exists in a BUSL-licensed repository is not used (REJECTED). Each pack names the licence of
-what it was read from. Each group links to the file it came from, pinned to the commit that
-was read; `as_of` is that commit's date.
+what it was read from. The pack's source and each group's source link to the file it came
+from, pinned to the commit that was read (documentation sites are not linked: they could not
+be checked from the build environment); `as_of` is that commit's date.
 
 Every address is validated (EIP-55 for mixed-case Ethereum addresses, Base58Check for
 Tron) and must appear in the file it is attributed to. With --check-chain every address is
@@ -493,88 +494,70 @@ FACTS = "Contract addresses are public facts, published by the protocol itself; 
 
 PACKS = [
     dict(id="uniswap", title="Uniswap contracts on Ethereum", publisher="Uniswap Labs", category="dex",
-         docs="https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments",
          extract=ex_uniswap, description="Routers, position managers and factories of Uniswap v2, v3, v4 "
          "and UniswapX, from the deployment pages of the Uniswap documentation."),
     dict(id="1inch", title="1inch aggregation routers on Ethereum", publisher="1inch", category="dex",
-         docs="https://github.com/1inch/limit-order-protocol#deployments--audits-limit-orders-protocol-v4",
          extract=ex_1inch, description="The 1inch v6 and v5 aggregation routers (they also hold the Limit "
          "Order Protocol), from 1inch's own repository and documentation."),
     dict(id="0x-protocol", title="0x swap contracts on Ethereum", publisher="0x (ZeroEx)", category="dex",
-         docs="https://github.com/0xProject/protocol/blob/development/packages/contract-addresses/addresses.json",
          extract=ex_0x, description="0x Exchange Proxy, its flash wallet and the AllowanceHolder of 0x Settler."),
-    dict(id="curve", title="Curve routers and zaps on Ethereum", publisher="Curve Finance", category="dex",
-         docs="https://docs.curve.finance/references/deployed-contracts/", extract=ex_curve,
+    dict(id="curve", title="Curve routers and zaps on Ethereum", publisher="Curve Finance", category="dex", extract=ex_curve,
          description="Curve's swap routers and deposit zaps, from the Curve documentation's deployment data. "
          "Individual Curve pools are not listed here."),
-    dict(id="balancer", title="Balancer vaults on Ethereum", publisher="Balancer", category="dex",
-         docs="https://docs.balancer.fi/concepts/governance/voting.html", extract=ex_balancer,
+    dict(id="balancer", title="Balancer vaults on Ethereum", publisher="Balancer", category="dex", extract=ex_balancer,
          description="The Balancer v2 and v3 vaults, which hold the tokens of every Balancer pool, from "
          "the Balancer documentation. Routers and relayers are not listed: their only list is the "
          "GPL-3.0 deployment registry."),
-    dict(id="cow-protocol", title="CoW Protocol settlement on Ethereum", publisher="CoW DAO", category="dex",
-         docs="https://docs.cow.fi/cow-protocol/reference/contracts/core", extract=ex_cow,
+    dict(id="cow-protocol", title="CoW Protocol settlement on Ethereum", publisher="CoW DAO", category="dex", extract=ex_cow,
          description="The CoW Protocol (CoW Swap) settlement contract and vault relayer."),
-    dict(id="velora", title="Velora (ParaSwap) contracts on Ethereum", publisher="Velora", category="dex",
-         docs="https://velora.xyz/docs/resources/chains-and-contracts", extract=ex_velora,
+    dict(id="velora", title="Velora (ParaSwap) contracts on Ethereum", publisher="Velora", category="dex", extract=ex_velora,
          description="Velora's (formerly ParaSwap) Augustus v6.2 router, Delta and RFQ contracts, from "
          "contracts.json in its documentation. Older Augustus versions are not listed because the "
          "documentation marks them as not yet sourced."),
-    dict(id="sunswap", title="SunSwap contracts on Tron", publisher="SUN (sun.io)", category="dex",
-         docs="https://github.com/sun-protocol/smart-exchange-router/blob/main/scripts/config.js", extract=ex_sunswap,
+    dict(id="sunswap", title="SunSwap contracts on Tron", publisher="SUN (sun.io)", category="dex", extract=ex_sunswap,
          description="SunSwap routers and factories (V1 to V3), the Smart Exchange Router, SUN stablecoin "
          "pools and the USDD peg stability modules on Tron mainnet, from the mainnet configuration of "
          "SUN's Smart Exchange Router repository."),
     dict(id="op-stack-bridges", title="OP Stack canonical bridges on Ethereum (Superchain Registry)",
-         publisher="Optimism Foundation (Superchain Registry)", category="bridge",
-         docs="https://github.com/ethereum-optimism/superchain-registry", extract=ex_op_stack,
+         publisher="Optimism Foundation (Superchain Registry)", category="bridge", extract=ex_op_stack,
          description="L1 bridge contracts (standard bridge, portal, messenger, ERC-721 bridge, ETH lockbox) "
          "of every mainnet chain in the Superchain Registry, including OP Mainnet, Unichain, Ink, Soneium, "
          "World Chain and Zora. Base is in its own pack."),
-    dict(id="base-bridge", title="Base canonical bridge on Ethereum", publisher="Base", category="bridge",
-         docs="https://github.com/base/contract-deployments/blob/main/config/mainnet.env", extract=ex_base,
+    dict(id="base-bridge", title="Base canonical bridge on Ethereum", publisher="Base", category="bridge", extract=ex_base,
          description="Base's L1 bridge contracts, from the network configuration in Base's deployment repository."),
     dict(id="arbitrum-bridge", title="Arbitrum One and Nova canonical bridges on Ethereum",
          publisher="Offchain Labs", category="bridge",
-         docs="https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses",
          extract=ex_arbitrum, description="L1 inbox, bridge, outbox and token gateways of Arbitrum One and "
          "Arbitrum Nova, from the Arbitrum documentation."),
     dict(id="polygon-bridge", title="Polygon PoS, Plasma and FxPortal bridges on Ethereum",
-         publisher="Polygon Labs", category="bridge",
-         docs="https://static.polygon.technology/network/mainnet/v1/index.json", extract=ex_polygon,
+         publisher="Polygon Labs", category="bridge", extract=ex_polygon,
          description="L1 bridge contracts of Polygon PoS (proxies users call), from Polygon's network "
          "metadata. Implementation contracts behind the proxies are not listed."),
     dict(id="zksync-bridge", title="ZKsync bridges on Ethereum", publisher="Matter Labs", category="bridge",
-         docs="https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses",
          extract=ex_zksync, description="ZKsync shared bridge, asset router, token vault, the ZKsync Era "
          "chain contract and the legacy ERC-20 bridge, from the ZKsync documentation."),
     dict(id="linea-bridge", title="Linea canonical bridge on Ethereum", publisher="Consensys (Linea)",
-         category="bridge", docs="https://docs.linea.build/network/build/contracts", extract=ex_linea,
+         category="bridge", extract=ex_linea,
          description="Linea's L1 message service (LineaRollup) and token bridge."),
-    dict(id="scroll-bridge", title="Scroll canonical bridge on Ethereum", publisher="Scroll", category="bridge",
-         docs="https://docs.scroll.io/en/developers/scroll-contracts/", extract=ex_scroll,
+    dict(id="scroll-bridge", title="Scroll canonical bridge on Ethereum", publisher="Scroll", category="bridge", extract=ex_scroll,
          description="Scroll's L1 gateway router, messenger and gateways, from the Scroll documentation."),
     dict(id="starknet-bridge", title="Starknet StarkGate bridges on Ethereum",
-         publisher="Starknet (starknet-io)", category="bridge",
-         docs="https://github.com/starknet-io/starknet-addresses", extract=ex_starknet,
+         publisher="Starknet (starknet-io)", category="bridge", extract=ex_starknet,
          description="The Starknet core contract and the StarkGate L1 bridge of each bridged token."),
-    dict(id="wormhole", title="Wormhole contracts on Ethereum", publisher="Wormhole Foundation", category="bridge",
-         docs="https://wormhole.com/docs/products/reference/contract-addresses/", extract=ex_wormhole,
+    dict(id="wormhole", title="Wormhole contracts on Ethereum", publisher="Wormhole Foundation", category="bridge", extract=ex_wormhole,
          description="Wormhole core bridge, token bridge (Portal) and NFT bridge, from the Wormhole TypeScript SDK."),
     dict(id="bttc-bridge", title="BitTorrent Chain (BTTC) bridge on Tron and Ethereum",
-         publisher="BitTorrent Chain", category="bridge",
-         docs="https://doc.bt.io/docs/smartcontract/genesis-contracts", extract=ex_bttc,
+         publisher="BitTorrent Chain", category="bridge", extract=ex_bttc,
          description="BTTC root-chain bridge contracts (proxies) on Tron mainnet and Ethereum mainnet."),
     dict(id="tornado-cash-pools", title="Tornado Cash pools on Ethereum", publisher="Tornado Cash",
-         category="mixer", docs="https://github.com/tornadocash/tornado-cli/blob/master/config.js",
+         category="mixer",
          extract=ex_tornado, description="Tornado Cash pool contracts and router on Ethereum, from the "
          "configuration of Tornado Cash's own command-line client. Sanctions history: OFAC designated "
          "Tornado Cash on 2022-08-08 (redesignated 2022-11-08) and removed it from the SDN list on "
          "2025-03-21; it is not on the SDN list of 2026-11-23. These labels say the contracts are "
          "Tornado Cash pools, not that they are sanctioned."),
     dict(id="tether-usdt-issuer", title="Tether USDT issuer (contract owner) on Ethereum and Tron",
-         publisher="Read from the ledger (USDT contracts)", category="exchange",
-         docs=f"https://eth.blockscout.com/address/{USDT_ETH}?tab=read_contract", extract=ex_tether,
+         publisher="Read from the ledger (USDT contracts)", category="exchange", extract=ex_tether,
          licence="Ledger data (public): owner() of the USDT token contracts", as_of="2026-11-28",
          description="The owner of each USDT contract, which receives newly issued USDT and from which "
          "redeemed USDT is burnt. ChainTrail has no 'token issuer' category; 'exchange' is the closest "
@@ -686,7 +669,7 @@ def write_pack(spec, entries, out_dir):
         "[pack]",
         f"id = {toml_str(spec['id'])}",
         f"title = {toml_str(spec['title'])}",
-        f"source = {toml_str(spec['docs'])}",
+        f"source = {toml_str(entries[0].source)}",
         f"publisher = {toml_str(spec['publisher'])}",
         f"licence = {toml_str(licence)}",
         f"as_of = {toml_str(as_of)}",

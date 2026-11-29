@@ -2,7 +2,7 @@
 [pack]
 id = "linea-bridge"
 title = "Linea canonical bridge on Ethereum"
-source = "https://docs.linea.build/network/build/contracts"
+source = "https://github.com/Consensys/doc.linea/blob/7f836863d6baa318e7e19ad3a4c1a18322d432e5/docs/network/build/contracts.mdx"
 publisher = "Consensys (Linea)"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from Consensys/doc.linea (Apache-2.0)"
 as_of = "2026-11-24"

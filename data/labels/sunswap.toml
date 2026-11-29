@@ -2,7 +2,7 @@
 [pack]
 id = "sunswap"
 title = "SunSwap contracts on Tron"
-source = "https://github.com/sun-protocol/smart-exchange-router/blob/main/scripts/config.js"
+source = "https://github.com/sun-protocol/smart-exchange-router/blob/75afa0d390f5d82c76be7a40a3692fdeea84676f/scripts/config.js"
 publisher = "SUN (sun.io)"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from sun-protocol/smart-exchange-router (ISC (package.json))"
 as_of = "2026-09-23"

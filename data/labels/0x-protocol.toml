@@ -2,7 +2,7 @@
 [pack]
 id = "0x-protocol"
 title = "0x swap contracts on Ethereum"
-source = "https://github.com/0xProject/protocol/blob/development/packages/contract-addresses/addresses.json"
+source = "https://github.com/0xProject/protocol/blob/2c8e51e36ccbafa39f7c9003f4087710665acb02/packages/contract-addresses/addresses.json"
 publisher = "0x (ZeroEx)"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from 0xProject/0x-settler (MIT), 0xProject/protocol (Apache-2.0)"
 as_of = "2026-11-25"

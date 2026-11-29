@@ -2,7 +2,7 @@
 [pack]
 id = "velora"
 title = "Velora (ParaSwap) contracts on Ethereum"
-source = "https://velora.xyz/docs/resources/chains-and-contracts"
+source = "https://github.com/VeloraDEX/docs/blob/1bed0fde553fe226795e761d4264930b7d3f98a0/resources/contracts.json"
 publisher = "Velora"
 licence = "Contract addresses are public facts, published by the protocol itself; only addresses and names are taken; read from VeloraDEX/docs (MIT)"
 as_of = "2026-10-22"
