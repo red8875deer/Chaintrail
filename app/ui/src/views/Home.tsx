@@ -1,4 +1,63 @@
-import { href } from "../lib/route";
+import { useEffect, useState } from "react";
+import { isMock } from "../api/client";
+import type { AccountTxView } from "../api/types";
+import { type Route, href } from "../lib/route";
+
+/** Demo mode only: Ethereum and Tron pages on made-up data (fixtures/synthetic-*.json). */
+function useAccountDemos(): { title: string; text: string; route: Route }[] {
+  const [demos, setDemos] = useState<{ title: string; text: string; route: Route }[]>([]);
+  useEffect(() => {
+    if (!isMock) return;
+    void Promise.all([
+      import("../../fixtures/synthetic-eth_tx_payment.json"),
+      import("../../fixtures/synthetic-eth_tx_swap.json"),
+      import("../../fixtures/synthetic-tron_tx_payment.json"),
+    ]).then(([pay, swap, tron]) => {
+      const p = pay.default as unknown as AccountTxView;
+      const t = tron.default as unknown as AccountTxView;
+      const seed = (tx: AccountTxView, direction: "forward" | "backward"): Route => ({
+        page: "atrace",
+        chain: tx.chain,
+        params: {
+          chain: tx.chain,
+          hash: tx.hash,
+          to: tx.transfers[0]!.to,
+          token: tx.transfers[0]!.asset.contract ?? undefined,
+          direction,
+          run: true,
+        },
+      });
+      setDemos([
+        {
+          title: "Ethereum: a USDT payment followed onward",
+          text: "Through a mixed wallet, a DEX swap into ETH, a deposit address, a contract and a busy wallet.",
+          route: seed(p, "forward"),
+        },
+        {
+          title: "Ethereum: where the payer's USDT came from",
+          text: "Back through a swap (ETH given for USDT) to an exchange, and a credit without a transfer.",
+          route: seed(p, "backward"),
+        },
+        {
+          title: "Ethereum: a swap transaction",
+          text: "Every transfer in it, with trace actions per transfer.",
+          route: { page: "atx", chain: "ethereum", hash: (swap.default as unknown as AccountTxView).hash },
+        },
+        {
+          title: "Tron: a USDT (TRC-20) payment followed onward",
+          text: "To a labelled exchange and a deposit address that sweeps to a busy wallet.",
+          route: seed(t, "forward"),
+        },
+        {
+          title: "Tron: where it came from",
+          text: "Back to newly issued USDT.",
+          route: seed(t, "backward"),
+        },
+      ]);
+    });
+  }, []);
+  return demos;
+}
 
 /** Cases documented in US court filings; the traces reproduce them (docs/TRACING.md §7). */
 const EXAMPLES = [
@@ -39,14 +98,16 @@ const EXAMPLES = [
 ];
 
 export function Home() {
+  const demos = useAccountDemos();
   return (
     <div className="page">
       <div className="home">
         <header style={{ display: "grid", gap: 14 }}>
           <h1>Where did the money go?</h1>
           <p className="lede">
-            Paste a Bitcoin transaction or address in the search box. ChainTrail follows the funds, stops where
-            they reach an exchange, a mixer or another service, and tells you how sure it is about every step.
+            Paste a Bitcoin, Ethereum or Tron transaction or address in the search box. ChainTrail follows the
+            funds, stops where they reach an exchange, a mixer or another service, and tells you how sure it is about
+            every step.
           </p>
         </header>
 
@@ -93,6 +154,27 @@ export function Home() {
             ))}
           </div>
         </section>
+
+        {demos.length > 0 && (
+          <section style={{ display: "grid", gap: 10 }}>
+            <h2>Ethereum and Tron (made-up demo data)</h2>
+            <p className="muted small">
+              These run the real trace engine on invented transactions and labels, to show the pages. They are not real
+              cases.
+            </p>
+            <div className="examples">
+              {demos.map((e) => (
+                <a key={e.title} className="example" href={href(e.route)} style={{ color: "inherit", textDecoration: "none" }}>
+                  <span style={{ display: "grid", gap: 2 }}>
+                    <strong>{e.title}</strong>
+                    <span className="muted small">{e.text}</span>
+                  </span>
+                  <span className="btn">Open</span>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
 
         <p className="muted small">
           Free and open source. Uses public blockchain data; the services you query can see which addresses you

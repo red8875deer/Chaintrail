@@ -130,7 +130,8 @@ export function provenance(view: AnyTrace, s: StatusView | null, generated = new
     generated_at: formatUtc(generated.getTime() / 1000),
     app: "ChainTrail",
     app_version: s?.version ?? null,
-    data_source: s?.provider ?? null,
+    // The status names the Bitcoin source only; the Ethereum/Tron source is not reported yet.
+    data_source: t.chain === "bitcoin" ? (s?.provider ?? null) : null,
     label_data: s ? { packs: s.packs, labelled_addresses: s.labelled_addresses } : null,
     settings: settingsText(t),
     notes: [
