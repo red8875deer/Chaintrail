@@ -1,0 +1,5 @@
+{
+  "https://eth.blockscout.com/api/v2/transactions/0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf": "tx_swap-000.json",
+  "https://eth.blockscout.com/api/v2/transactions/0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf/internal-transactions": "tx_swap-002.json",
+  "https://eth.blockscout.com/api/v2/transactions/0x887547b537acbd6406323ee35d9ce953e9c3d8825713d5f8f491a82d85414bbf/token-transfers": "tx_swap-001.json"
+}

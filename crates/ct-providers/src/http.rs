@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use reqwest::StatusCode;
 use reqwest::header::RETRY_AFTER;
 use serde::de::DeserializeOwned;
@@ -41,6 +42,40 @@ impl Default for HttpConfig {
     }
 }
 
+/// Something that can GET a URL and return its body: the shared [`HttpClient`], or recorded
+/// responses in tests. Adapters that page through several endpoints take this, so their
+/// request logic can be tested offline against saved real responses.
+#[async_trait]
+pub trait Transport: Send + Sync {
+    /// GET `url` and return the body. `source_name` names the data source in errors.
+    async fn get_text(&self, source_name: &str, url: &str) -> Result<String>;
+}
+
+/// GET a URL through `transport` and decode JSON.
+pub async fn get_json<T: DeserializeOwned>(
+    transport: &dyn Transport,
+    source_name: &str,
+    url: &str,
+) -> Result<T> {
+    let body = transport.get_text(source_name, url).await?;
+    decode_json(source_name, url, &body)
+}
+
+/// Decode a JSON body, reporting failures as a bad response from `source_name`.
+pub fn decode_json<T: DeserializeOwned>(source_name: &str, url: &str, body: &str) -> Result<T> {
+    serde_json::from_str(body).map_err(|e| ProviderError::BadResponse {
+        source_name: source_name.to_string(),
+        detail: format!("{e} (url: {url})"),
+    })
+}
+
+#[async_trait]
+impl Transport for HttpClient {
+    async fn get_text(&self, source_name: &str, url: &str) -> Result<String> {
+        HttpClient::get_text(self, source_name, url).await
+    }
+}
+
 /// Cheap to clone; clones share connection pool and rate-limit state.
 #[derive(Clone)]
 pub struct HttpClient {
@@ -69,10 +104,7 @@ impl HttpClient {
     /// GET a URL and decode JSON.
     pub async fn get_json<T: DeserializeOwned>(&self, source_name: &str, url: &str) -> Result<T> {
         let body = self.get_text(source_name, url).await?;
-        serde_json::from_str(&body).map_err(|e| ProviderError::BadResponse {
-            source_name: source_name.to_string(),
-            detail: format!("{e} (url: {url})"),
-        })
+        decode_json(source_name, url, &body)
     }
 
     /// GET a URL and return the body, retrying transient failures.

@@ -1,0 +1,4 @@
+{
+  "https://eth.blockscout.com/api/v2/addresses/0x57355c391c63dbc86f53ac925452023d7fc1546e/internal-transactions?include_zero_value=false": "native_history_gas_zero-001.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x57355c391c63dbc86f53ac925452023d7fc1546e/transactions?sort=block_number&order=asc": "native_history_gas_zero-000.json"
+}

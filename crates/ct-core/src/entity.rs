@@ -11,6 +11,9 @@ use crate::claim::Claim;
 #[serde(rename_all = "snake_case")]
 pub enum EntityCategory {
     Exchange,
+    /// Issuer of a token (e.g. the USDT contract owner): issued tokens start there and
+    /// redeemed tokens end there. An endpoint: the issuer can be asked for records.
+    TokenIssuer,
     Mixer,
     Bridge,
     Dex,
@@ -36,6 +39,7 @@ impl EntityCategory {
     pub fn as_str(self) -> &'static str {
         match self {
             EntityCategory::Exchange => "exchange",
+            EntityCategory::TokenIssuer => "token issuer",
             EntityCategory::Mixer => "mixer",
             EntityCategory::Bridge => "bridge",
             EntityCategory::Dex => "DEX",
@@ -97,4 +101,17 @@ pub struct Label {
 pub trait LabelLookup: Send + Sync {
     /// The single best label for `address`, if any.
     fn lookup(&self, address: &Address) -> Option<Label>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_issuers_are_endpoints_with_a_stable_name() {
+        let c: EntityCategory = serde_json::from_str("\"token_issuer\"").unwrap();
+        assert_eq!(c, EntityCategory::TokenIssuer);
+        assert!(c.is_endpoint() && !c.is_pass_through());
+        assert_eq!(c.as_str(), "token issuer");
+    }
 }

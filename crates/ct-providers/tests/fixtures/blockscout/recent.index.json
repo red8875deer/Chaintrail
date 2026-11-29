@@ -1,0 +1,5 @@
+{
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/internal-transactions?include_zero_value=false": "recent-001.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/token-transfers?type=ERC-20": "recent-002.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/transactions": "recent-000.json"
+}
