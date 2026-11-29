@@ -137,6 +137,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `linea-bridge` | 2 | 0 | bridge | 2026-11-24 | https://docs.linea.build/network/build/contracts | Consensys/doc.linea (Apache-2.0) |
 | `scroll-bridge` | 8 | 0 | bridge | 2026-06-09 | https://docs.scroll.io/en/developers/scroll-contracts/ | scroll-tech/scroll-documentation (MIT) |
 | `wormhole` | 3 | 0 | bridge | 2026-10-27 | https://wormhole.com/docs/products/reference/contract-addresses/ | wormhole-foundation/wormhole-sdk-ts (Apache-2.0) |
+| `bttc-bridge` | 6 | 6 | bridge | 2025-07-16 | https://doc.bt.io/docs/smartcontract/genesis-contracts | bttcprotocol/bttc-docs (no licence file) |
 
 ### Official sources considered and not used
 
