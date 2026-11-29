@@ -2,6 +2,7 @@
 //!
 //! Every feature lands here first, so it can be tested before the desktop UI exists.
 
+mod account_trace_cmd;
 mod labels_cmd;
 mod lookup;
 mod serve;

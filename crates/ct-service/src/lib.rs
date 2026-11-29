@@ -410,6 +410,61 @@ impl AppService {
         })
     }
 
+    /// An account-chain address: facts, labels and one page of its activity, newest first.
+    pub async fn account_address(&self, req: AccountAddressRequest) -> Result<AccountAddressView> {
+        let p = self.account_provider(req.chain)?;
+        let address = Address::parse(req.chain, req.address.trim())?;
+        let cursor = req
+            .cursor
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty());
+        let summary = p.account(&address).await?;
+        let page = p.recent(&address, cursor).await?;
+        let labels = self.labels();
+        let transfers = page
+            .transfers
+            .iter()
+            .map(|t| {
+                let (direction, counterparty) = if t.from == address && t.to == address {
+                    ("self", &t.to)
+                } else if t.to == address {
+                    ("in", &t.from)
+                } else {
+                    ("out", &t.to)
+                };
+                AddressTransferView {
+                    tx_hash: t.tx_hash.clone(),
+                    block_height: t.block_height,
+                    time: t.time,
+                    direction: direction.to_string(),
+                    counterparty: counterparty.to_string(),
+                    counterparty_label: labels.all(counterparty).into_iter().next().map(label_view),
+                    kind: t.kind,
+                    asset: AssetView::from(&t.asset),
+                    amount: t.amount.raw,
+                }
+            })
+            .collect();
+        Ok(AccountAddressView {
+            chain: req.chain,
+            address: address.to_string(),
+            native: AssetView::from(&ct_core::Asset::native(req.chain)),
+            summary: AccountSummaryView {
+                is_contract: summary.is_contract,
+                contract_name: summary.contract_name,
+                tx_count: summary.tx_count,
+                token_transfer_count: summary.token_transfer_count,
+                balance: summary.balance,
+                first_seen: summary.first_seen,
+                last_seen: summary.last_seen,
+            },
+            labels: labels.all(&address).into_iter().map(label_view).collect(),
+            transfers,
+            next: page.next,
+        })
+    }
+
     pub async fn account_trace(
         &self,
         req: AccountTraceRequest,
@@ -774,6 +829,13 @@ impl AccountProvider for StopAccount<'_> {
     async fn tx(&self, hash: &str) -> std::result::Result<ct_core::AccountTx, ProviderError> {
         self.guard(self.inner.tx(hash)).await
     }
+    async fn recent(
+        &self,
+        address: &Address,
+        cursor: Option<&str>,
+    ) -> std::result::Result<ct_core::HistoryPage, ProviderError> {
+        self.guard(self.inner.recent(address, cursor)).await
+    }
 }
 
 pub fn date(unix: u64) -> String {
@@ -973,6 +1035,65 @@ mod tests {
         tron.chain = Chain::Tron;
         let e = s.account_trace(tron, &mut |_| {}).await.unwrap_err();
         assert!(e.message.contains("not available"), "{}", e.message);
+        // The address page: newest first, with direction and counterparty, paged.
+        let a = s
+            .account_address(AccountAddressRequest {
+                chain: Chain::Ethereum,
+                address: eth(2).to_string().to_uppercase().replace("0X", "0x"),
+                cursor: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(a.address, eth(2).to_string());
+        assert_eq!(a.native.symbol, "ETH");
+        assert_eq!(a.transfers.len(), 2);
+        assert_eq!(a.transfers[0].direction, "out");
+        assert_eq!(a.transfers[0].counterparty, eth(3).to_string());
+        assert_eq!(a.transfers[1].direction, "in");
+        assert_eq!(a.transfers[1].counterparty, eth(1).to_string());
+        assert!(a.next.is_none());
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(json.contains("\"amount\":\"5000000\""), "{json}");
+    }
+
+    #[tokio::test]
+    async fn account_address_pages_newest_first() {
+        use ct_trace::account::testing::{MemoryAccount, atx, eth, ether};
+        let txs = (1..=5u32).map(|n| {
+            atx(
+                n,
+                100 + u64::from(n),
+                0,
+                &eth(1),
+                21_000,
+                &[(eth(1), eth(2), ether(), u128::from(n))],
+            )
+        });
+        let s = service().with_account_provider(Box::new(MemoryAccount::new(txs).with_page(2)));
+        let req = |cursor: Option<String>| AccountAddressRequest {
+            chain: Chain::Ethereum,
+            address: eth(2).to_string(),
+            cursor,
+        };
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let v = s.account_address(req(cursor)).await.unwrap();
+            seen.extend(v.transfers.iter().map(|t| t.amount));
+            match v.next {
+                Some(n) => cursor = Some(n),
+                None => break,
+            }
+        }
+        assert_eq!(seen, [5, 4, 3, 2, 1]);
+        let bad = s
+            .account_address(AccountAddressRequest {
+                chain: Chain::Ethereum,
+                address: "bc1qnotanethaddress".into(),
+                cursor: None,
+            })
+            .await;
+        assert!(bad.is_err());
     }
 
     #[tokio::test]

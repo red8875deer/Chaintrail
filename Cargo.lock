@@ -487,6 +487,7 @@ dependencies = [
 name = "ct-service"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "ct-core",
  "ct-heuristics",
  "ct-labels",
