@@ -75,9 +75,9 @@ enum LabelsCommand {
         /// Who owns it, e.g. "Example Exchange".
         #[arg(long)]
         entity: String,
-        /// exchange, mixer, bridge, dex, defi, swap_service, payment_processor,
-        /// wallet_service, mining_pool, gambling, darknet, scam, ransomware, hack,
-        /// sanctioned, individual, unknown_service
+        /// exchange, token_issuer, mixer, bridge, dex, defi, swap_service,
+        /// payment_processor, wallet_service, mining_pool, gambling, darknet, scam,
+        /// ransomware, hack, terrorist_financing, sanctioned, individual, unknown_service
         #[arg(long)]
         category: String,
         /// low, medium or high.

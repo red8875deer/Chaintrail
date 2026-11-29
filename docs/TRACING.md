@@ -29,6 +29,7 @@ It produces:
 | Category | How it's recognised |
 |---|---|
 | Exchange / custodial service | Label match; or behaviour (deposit sweeps, huge consolidation txs, very high counterparty count) |
+| Token issuer | Label match (e.g. the owner of the USDT contract, read from the ledger): redeemed tokens end there, so the issuer can be asked for records |
 | Mixer / tumbler | Label match (e.g. Tornado Cash pools); CoinJoin transaction patterns |
 | Bridge | Known bridge contracts / deposit addresses; trace continues on the other chain when the bridge event can be matched |
 | DeFi protocol / DEX | Known contracts; for swaps, value continues in the output asset |
