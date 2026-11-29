@@ -1,10 +1,11 @@
 // Mock mode (`?mock=1`): answers from responses recorded from the real service.
 // Lets the app be demoed and its UI tested without network access.
 //
-// Ethereum and Tron answers are *synthetic* for now (fixtures/synthetic-*.json): the real
-// service and trace engine run on made-up chain data
-// (crates/ct-service/examples/synthetic_ui_fixtures.rs), until recordings from the real
-// adapters replace them.
+// Ethereum and Tron: real recordings (fixtures/eth_*.json, tron_*.json; the court cases of
+// docs/TRACING.md §7) answer requests for their own transaction or address; everything else
+// gets the *synthetic* answers (fixtures/synthetic-*.json: the real service and trace engine
+// on made-up chain data, crates/ct-service/examples/synthetic_ui_fixtures.rs), which cover
+// swaps, Poison and backward cases the recordings do not.
 
 import type { Commands } from "./types";
 import status from "../../fixtures/status.json";
@@ -23,6 +24,14 @@ import tronTxPayment from "../../fixtures/synthetic-tron_tx_payment.json";
 import ethAddress from "../../fixtures/synthetic-eth_address.json";
 import ethAddressPage2 from "../../fixtures/synthetic-eth_address_page2.json";
 import tronAddress from "../../fixtures/synthetic-tron_address.json";
+import ethTxExchange10 from "../../fixtures/eth_tx_exchange10.json";
+import ethAddressDp171 from "../../fixtures/eth_address_dp171.json";
+
+/** Real account traces, by seed transaction (loaded only when asked for). */
+const REAL_TRACES: Record<string, () => Promise<{ default: unknown }>> = {
+  "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b": () =>
+    import("../../fixtures/eth_trace_exchange10.json"),
+};
 
 /** Tron transaction ids look like Bitcoin ones: these are answered as Tron. */
 const TRON_TXS = new Set([tronTxPayment.hash]);
@@ -51,16 +60,20 @@ export async function mockCall<K extends keyof Commands>(
       const r = req as { chain: string; hash: string };
       if (r.chain === "tron") return tronTxPayment;
       const h = r.hash.toLowerCase();
+      if (h === ethTxExchange10.hash) return ethTxExchange10;
       return h === ethTxSwap.hash ? ethTxSwap : h === ethTxFailed.hash ? ethTxFailed : ethTxPayment;
     }
     case "account_address": {
-      const r = req as { chain: string; cursor?: string | null };
+      const r = req as { chain: string; address: string; cursor?: string | null };
+      if (r.address.toLowerCase() === ethAddressDp171.address) return ethAddressDp171;
       if (r.chain === "tron") return tronAddress;
       return r.cursor ? ethAddressPage2 : ethAddress;
     }
     case "account_trace": {
       // Loaded only when asked for.
-      const r = req as { chain: string; direction: string; rule?: string | null };
+      const r = req as { chain: string; hash: string; direction: string; rule?: string | null };
+      const real = REAL_TRACES[r.hash.trim().toLowerCase()];
+      if (real && r.direction === "forward" && (r.rule ?? "pro_rata") === "pro_rata") return (await real()).default;
       const back = r.direction === "backward";
       const file =
         r.chain === "tron"

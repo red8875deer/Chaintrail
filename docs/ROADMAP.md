@@ -90,7 +90,8 @@ Dates are not committed; quality is.
 - [x] Golden cases on real chain data: Exchange 10 (USDT) and Exchange 3 (YEE) on Ethereum, Hamas donations (USDT) on Tron; a backward Tron case (SDNY 2025) is being recorded
 - [x] First real runs' fixes: a transfer known by transaction and index (token lists give no position in the block); Tron blocks take inflows first; a rate-limited source is tried last, not skipped, and the client slows a refusing host down; Tron block-height lookups run in parallel
 - [x] UI review fixes: zero address is mint/burn before labels ("Destroyed" leads); only custodial services collect deposits (a wallet paying one DEX pool is swapping); Poison amounts never facts; report carries the seed transfer; structured swap contract on flows and edges; small branches with seed equivalent and mixing; status names the Ethereum/Tron sources; account trails checked
-- [ ] Replace the synthetic Ethereum/Tron UI fixtures with recordings from the real adapters
+- [x] Real Ethereum UI fixtures (Exchange 10 case: transaction, trace, address) in mock mode and the browser checks; they found an amount label drawn over its own start node (fixed in the router)
+- [ ] Real Tron UI fixtures; real swap, Poison and backward account traces (synthetic fixtures cover them today)
 - [ ] Token balances on the address page (the freeze block re-checks only the native balance)
 - [ ] Faster Tron token histories (TRC-20 lists give no block numbers: one lookup per incoming transfer)
 - [ ] Rule-independent lower bound for amounts after dust or address-poisoning deposits (they make every later amount an allocation today)

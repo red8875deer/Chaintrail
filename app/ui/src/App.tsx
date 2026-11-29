@@ -91,8 +91,8 @@ export function App() {
     <div className="app">
       {isMock && (
         <p className="mock-banner" role="note">
-          Demo data, no network: recorded Bitcoin traces, and made-up Ethereum and Tron examples. Any transaction id
-          shows a recorded trace.
+          Demo data, no network: recorded Bitcoin traces and recorded court cases on Ethereum and Tron; other
+          Ethereum and Tron answers are made-up examples. Any transaction id shows a recorded trace.
         </p>
       )}
       {(status?.warnings?.length ?? 0) > 0 && (
