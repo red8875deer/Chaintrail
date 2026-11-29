@@ -13,11 +13,11 @@ confidence = "high"
 [[group]]
 entity = "Tether (USDT issuer)"
 source = "https://eth.blockscout.com/address/0xdac17f958d2ee523a2206206994597c13d831ec7?tab=read_contract"
-note = "owner() of the USDT contract 0xdac17f958d2ee523a2206206994597c13d831ec7, read on 2026-11-28 at block 26516523. The contract's issue() credits new USDT to the owner and redeem() burns USDT from it, so funds arriving here are with Tether. The owner can change; --check-chain re-reads it."
+note = "owner() of the USDT contract 0xdac17f958d2ee523a2206206994597c13d831ec7, read on 2026-11-28 at block 26516523. The contract's verified source credits issue()d USDT to the owner and burns redeem()ed USDT from it, so funds arriving here are with Tether. The owner can change; --check-chain re-reads it."
 ethereum = ["0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828"]
 
 [[group]]
 entity = "Tether (USDT issuer)"
 source = "https://tronscan.org/#/contract/TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t/code"
-note = "owner() of the USDT contract TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t, read on 2026-11-28 at block latest. The contract's issue() credits new USDT to the owner and redeem() burns USDT from it, so funds arriving here are with Tether. The owner can change; --check-chain re-reads it."
+note = "owner() of the USDT contract TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t, read on 2026-11-28. The contract is a TetherToken with the same issue() and redeem() functions as on Ethereum (its source was not checked), so funds arriving here are with Tether. The owner can change; --check-chain re-reads it."
 tron = ["TBPxhVAsuzoFnKyXtc1o2UySEydPHgATto"]

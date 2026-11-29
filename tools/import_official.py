@@ -473,16 +473,18 @@ USDT_TRON = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
 
 def ex_tether(src):
-    note = ("owner() of the USDT contract {}, read on {} at block {}. The contract's issue() credits "
-            "new USDT to the owner and redeem() burns USDT from it, so funds arriving here are with "
-            "Tether. The owner can change; --check-chain re-reads it.")
+    tail = " The owner can change; --check-chain re-reads it."
+    eth_note = (f"owner() of the USDT contract {USDT_ETH}, read on 2026-11-28 at block 26516523. "
+                "The contract's verified source credits issue()d USDT to the owner and burns "
+                "redeem()ed USDT from it, so funds arriving here are with Tether." + tail)
+    tron_note = (f"owner() of the USDT contract {USDT_TRON}, read on 2026-11-28. The contract is a "
+                 "TetherToken with the same issue() and redeem() functions as on Ethereum (its "
+                 "source was not checked), so funds arriving here are with Tether." + tail)
     return [
-        Entry("Tether (USDT issuer)", note.format(USDT_ETH, "2026-11-28", "26516523"), "ethereum",
-              "0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828",
+        Entry("Tether (USDT issuer)", eth_note, "ethereum", "0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828",
               source=f"https://eth.blockscout.com/address/{USDT_ETH}?tab=read_contract",
               check=("eth_owner", USDT_ETH)),
-        Entry("Tether (USDT issuer)", note.format(USDT_TRON, "2026-11-28", "latest"), "tron",
-              "TBPxhVAsuzoFnKyXtc1o2UySEydPHgATto",
+        Entry("Tether (USDT issuer)", tron_note, "tron", "TBPxhVAsuzoFnKyXtc1o2UySEydPHgATto",
               source=f"https://tronscan.org/#/contract/{USDT_TRON}/code",
               check=("tron_owner", USDT_TRON)),
     ]
