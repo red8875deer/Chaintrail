@@ -169,6 +169,7 @@ fn render_lead(out: &mut String, n: usize, l: &AccountLead, r: &AccountTraceRepo
         LeadKind::Endpoint => "endpoint",
         LeadKind::AtRest => "at rest",
         LeadKind::Mined => "origin",
+        LeadKind::Burned => "burned",
         LeadKind::Unexplored { .. } => "not followed",
     };
     let basis = match &l.claim {

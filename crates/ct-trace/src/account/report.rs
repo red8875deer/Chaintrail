@@ -173,6 +173,18 @@ pub struct AccountFlow {
     pub note: Option<String>,
     #[serde(default)]
     pub mixed_in: Option<String>,
+    /// Set on both sides of a swap: the contract that swapped (the payment into it and what
+    /// came back, or what was given for it backward).
+    #[serde(default)]
+    pub swap: Option<SwapVia>,
+}
+
+/// The contract a swap went through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwapVia {
+    pub contract: Address,
+    /// Its label, or its verified contract name, when known.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -203,11 +215,20 @@ pub struct AccountTraceStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountSmallBranch {
     pub tx_hash: String,
+    /// Sender and recipient of the transfer, in both directions (backward, `from` is the
+    /// source the branch would continue to).
+    pub from: Address,
     pub to: Address,
     pub asset: Asset,
+    /// Traced share of the transfer, in `asset`.
     #[serde(with = "units")]
     pub amount: u128,
+    /// The same share in the seed asset (what the accounting counts).
+    #[serde(with = "units")]
+    pub seed_equivalent: u128,
     pub hop: u32,
+    /// Set when the share is an allocation (see [`AccountLead::mixed_in`]).
+    pub mixed_in: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,6 +240,14 @@ pub struct AccountTraceReport {
     pub seed_asset: Asset,
     #[serde(with = "units")]
     pub seed_amount: u128,
+    /// The seed transfer as on chain: who sent it, when, and its whole amount (the traced
+    /// `seed_amount` is less when continuing with a share).
+    pub seed_tx: String,
+    pub seed_from: Address,
+    pub seed_to: Address,
+    pub seed_time: Option<u64>,
+    #[serde(with = "units")]
+    pub seed_transfer_amount: u128,
     #[serde(with = "units")]
     pub min_amount: u128,
     pub config: AccountTraceConfig,

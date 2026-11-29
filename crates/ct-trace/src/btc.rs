@@ -1172,6 +1172,7 @@ impl<'a> Tracer<'a> {
             LeadKind::Endpoint => "endpoint".to_string(),
             LeadKind::AtRest => "at_rest".to_string(),
             LeadKind::Mined => "mined".to_string(),
+            LeadKind::Burned => "burned".to_string(),
             LeadKind::Unexplored { stop } => format!("unexplored:{stop:?}"),
         };
         let place = match (&address, &txid) {

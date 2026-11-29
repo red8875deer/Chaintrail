@@ -66,6 +66,9 @@ pub struct Allocation {
     pub mixed: Vec<bool>,
     /// Traced funds still held after the last event, by colour.
     pub end: Vec<(usize, u128)>,
+    /// Whether what is still held at the end is an allocation (other funds are held too, or
+    /// under Poison other funds were counted as traced).
+    pub end_mixed: bool,
     /// Funds the outflows needed that the history did not show coming in (the balance would
     /// have gone below zero: rewards, withdrawals or other credits that are not transfers).
     /// Counted as untraced funds added just before the outflow that needed them.
@@ -149,6 +152,9 @@ pub fn apportion(amount: u128, weights: &[u128]) -> Vec<u128> {
 fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
     let mut bal = vec![0u128; colours];
     let mut untraced = 0u128;
+    // Poison: other funds have been counted as traced, so traced amounts from then on are
+    // upper bounds, not facts.
+    let mut absorbed = false;
     let mut a = Allocation {
         parts: vec![Vec::new(); events.len()],
         mixed: vec![false; events.len()],
@@ -161,12 +167,14 @@ fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
                     bal[c] += amount;
                     if poison {
                         // Everything the wallet holds counts as traced from now on.
+                        absorbed |= untraced > 0;
                         bal[c] += std::mem::take(&mut untraced);
                     }
                 }
                 None if poison && bal.iter().any(|b| *b > 0) => {
                     let c = (0..colours).max_by_key(|c| bal[*c]).unwrap_or(0);
                     bal[c] += amount;
+                    absorbed |= amount > 0;
                 }
                 None => untraced += amount,
             },
@@ -176,7 +184,8 @@ fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
                     a.shortfall += amount - held;
                     untraced += amount - held;
                 }
-                a.mixed[i] = untraced > 0 && bal.iter().any(|b| *b > 0);
+                let traced = bal.iter().any(|b| *b > 0);
+                a.mixed[i] = traced && (untraced > 0 || absorbed);
                 let mut weights = bal.clone();
                 weights.push(untraced);
                 let take = split(amount, &weights);
@@ -189,6 +198,7 @@ fn pro_rata(events: &[Event], colours: usize, poison: bool) -> Allocation {
         }
     }
     a.end = nonzero(&bal);
+    a.end_mixed = !a.end.is_empty() && (untraced > 0 || absorbed);
     a
 }
 
@@ -244,12 +254,15 @@ fn lots(events: &[Event], colours: usize, last_first: bool) -> Allocation {
         }
     }
     let mut end = vec![0u128; colours];
+    let mut other = false;
     for (c, v) in q {
-        if let Some(c) = c {
-            end[c] += v;
+        match c {
+            Some(c) => end[c] += v,
+            None => other |= v > 0,
         }
     }
     a.end = nonzero(&end);
+    a.end_mixed = !a.end.is_empty() && other;
     a
 }
 
@@ -288,6 +301,7 @@ fn libr(events: &[Event], colours: usize) -> Allocation {
         }
     }
     a.end = nonzero(&taint);
+    a.end_mixed = !a.end.is_empty() && balance > taint.iter().sum::<u128>();
     a
 }
 
@@ -413,9 +427,16 @@ mod tests {
         // LIBR: balance 200 → 150 (traced 100 stays) → 0 (all 100 leave).
         let libr = conserved(&ev, 1, Libr);
         assert_eq!((libr.traced(2), libr.traced(3)), (0, 100));
-        // Poison: both payments fully traced (an upper bound: 200 > 100).
+        // Poison: both payments fully traced (an upper bound: 200 > 100), so never facts.
         let p = allocate(&ev, 1, Poison);
         assert_eq!((p.traced(2), p.traced(3)), (50, 150));
+        assert!(p.mixed[2] && p.mixed[3], "{p:?}");
+        // Untraced funds after the traced ones are absorbed too: what is held is not a fact.
+        let p = allocate(&[tin(100, 0), uin(5), out(50)], 1, Poison);
+        assert!(p.mixed[2] && p.end_mixed, "{p:?}");
+        // Nothing else ever arrived: Poison is exact.
+        let p = allocate(&[tin(100, 0), out(50)], 1, Poison);
+        assert!(!p.mixed[1] && !p.end_mixed, "{p:?}");
     }
 
     #[test]

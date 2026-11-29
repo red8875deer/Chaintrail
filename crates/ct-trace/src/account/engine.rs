@@ -19,7 +19,7 @@ use ct_providers::{AccountProvider, ProviderError};
 use super::allocate::{AllocationRule, Event, allocate, apportion, mul_div};
 use super::report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
-    AccountTraceReport, AccountTraceStats,
+    AccountTraceReport, AccountTraceStats, SwapVia,
 };
 use crate::btc::{label_evidence, label_title, sanctioned_individual};
 use crate::labels::LabelLookup;
@@ -36,6 +36,22 @@ pub const REPLAYS_PER_ADDRESS: u32 = 8;
 
 /// Addresses that issue or burn tokens (mint from / burn to): Ethereum's zero address and
 /// Tron's "black hole".
+/// Kinds of service that give each customer deposit addresses and sweep them.
+fn collects_deposits(c: EntityCategory) -> bool {
+    matches!(
+        c,
+        EntityCategory::Exchange
+            | EntityCategory::TokenIssuer
+            | EntityCategory::SwapService
+            | EntityCategory::PaymentProcessor
+            | EntityCategory::WalletService
+            | EntityCategory::Gambling
+            | EntityCategory::Darknet
+            | EntityCategory::Sanctioned
+            | EntityCategory::UnknownService
+    )
+}
+
 fn is_mint(a: &Address) -> bool {
     a.as_str() == "0x0000000000000000000000000000000000000000"
         || a.as_str() == "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
@@ -162,6 +178,7 @@ pub async fn trace_account(
         )));
     };
     let seed_asset = first.asset.clone();
+    let seed_from = first.from.clone();
     let total: u128 = seed_transfers.iter().map(|t| t.amount.raw).sum();
     let seed_amount = match config.seed_share {
         Some(s) if s > total => {
@@ -238,6 +255,11 @@ pub async fn trace_account(
         seed: seed_text,
         seed_asset,
         seed_amount,
+        seed_tx: tx.hash.clone(),
+        seed_from: seed_from.clone(),
+        seed_to: seed.to.clone(),
+        seed_time: tx.block.as_ref().map(|b| b.time),
+        seed_transfer_amount: total,
         min_amount,
         allocation: t.config.rule.as_str().to_string(),
         config: t.config,
@@ -426,7 +448,26 @@ impl<'a> AccountTracer<'a> {
                 _ => break,
             }
         }
-        events.sort_by(|a, b| a.pos.cmp(&b.pos).then(a.tx_hash.cmp(&b.tx_hash)));
+        if self.provider.chain() == ct_core::Chain::Tron {
+            // Tron sources do not say where a transaction sits in its block: within a block,
+            // incoming transfers are taken to come first (an address cannot spend what it has
+            // not received), then fees, then outgoing transfers.
+            let rank = |k: &HKind| match k {
+                HKind::In(_) => 0,
+                HKind::Fee => 1,
+                HKind::Out(_) => 2,
+            };
+            events.sort_by(|a, b| {
+                (a.pos.block_height, rank(&a.kind), &a.tx_hash, a.pos).cmp(&(
+                    b.pos.block_height,
+                    rank(&b.kind),
+                    &b.tx_hash,
+                    b.pos,
+                ))
+            });
+        } else {
+            events.sort_by(|a, b| a.pos.cmp(&b.pos).then(a.tx_hash.cmp(&b.tx_hash)));
+        }
         Ok(events)
     }
 
@@ -525,6 +566,7 @@ impl<'a> AccountTracer<'a> {
                 claim,
             } => (LeadKind::Endpoint, title, Some(category), claim),
             Terminate::Origin { title, claim } => (LeadKind::Mined, title, None, claim),
+            Terminate::Burned { title } => (LeadKind::Burned, title, None, Claim::Fact),
             // Only reached with a lead in place (handled above).
             Terminate::Absorb => return,
         };
@@ -563,6 +605,19 @@ impl<'a> AccountTracer<'a> {
     /// Endpoint, origin or stop decided from labels and the address's summary (no history).
     async fn classify(&mut self, key: &Key, exempt: bool) -> Option<Terminate> {
         let address = key.0.clone();
+        // Before labels: some packs name the zero address, which would hide every mint/burn.
+        if is_mint(&address) {
+            let symbol = self.key_asset(key).symbol;
+            return Some(match self.config.direction {
+                Direction::Backward => Terminate::Origin {
+                    title: format!("Newly issued {symbol}"),
+                    claim: Claim::Fact,
+                },
+                Direction::Forward => Terminate::Burned {
+                    title: format!("Destroyed: {symbol} sent to the zero address (burned)"),
+                },
+            });
+        }
         let label = self.labels.lookup(&address);
         let mut followed = false;
         if let Some(l) = label.clone() {
@@ -579,12 +634,6 @@ impl<'a> AccountTracer<'a> {
             }
             followed = self.followed_through(&l);
             self.saw_label(l);
-        }
-        if self.config.direction == Direction::Backward && is_mint(&address) {
-            return Some(Terminate::Origin {
-                title: format!("Newly issued {}", self.key_asset(key).symbol),
-                claim: Claim::Fact,
-            });
         }
         match self.summary(&address).await {
             Err(e) => {
@@ -772,6 +821,15 @@ impl<'a> AccountTracer<'a> {
         }
         let dest = dest?;
         let label = self.labels.lookup(&dest);
+        // Only custodial services collect deposits: a wallet that always pays the same DEX
+        // pool, bridge or protocol is swapping or bridging (decoded when replayed), not a
+        // deposit address of it.
+        if label
+            .as_ref()
+            .is_some_and(|l| self.stops_at(l) && !collects_deposits(l.category))
+        {
+            return None;
+        }
         let labelled = label.as_ref().is_some_and(|l| self.stops_at(l));
         let busy = if labelled {
             true
@@ -1036,10 +1094,9 @@ impl<'a> AccountTracer<'a> {
             .expect("traced funds");
         // Still held, but the address also held other funds since they arrived (or the
         // inflow was already an allocation): the amount is an allocation.
-        let mixed_in = main
-            .mixed_at
-            .clone()
-            .or_else(|| alloc.mixed.iter().any(|m| *m).then(|| main.tx_hash.clone()));
+        let mixed_in = main.mixed_at.clone().or_else(|| {
+            (alloc.end_mixed || alloc.mixed.iter().any(|m| *m)).then(|| main.tx_hash.clone())
+        });
         let claim = match &mixed_in {
             None => Claim::Fact,
             Some(m) => Claim::Inference {
@@ -1094,10 +1151,13 @@ impl<'a> AccountTracer<'a> {
             self.stats.below_threshold += equiv;
             self.small.push(AccountSmallBranch {
                 tx_hash: event.tx_hash.clone(),
+                from: key.0.clone(),
                 to: to.clone(),
                 asset: asset.clone(),
                 amount,
+                seed_equivalent: equiv,
                 hop,
+                mixed_in: mixed_at.clone(),
             });
             return;
         }
@@ -1129,6 +1189,14 @@ impl<'a> AccountTracer<'a> {
                     .or_else(|| s.contract_name.clone())
                     .unwrap_or_else(|| format!("contract {to}"));
                 let mixed = mixed_at.or_else(|| Some(event.tx_hash.clone()));
+                let swap_via = SwapVia {
+                    contract: to.clone(),
+                    name: self
+                        .labels
+                        .lookup(to)
+                        .map(|l| label_title(&l))
+                        .or_else(|| s.contract_name.clone()),
+                };
                 self.flows.push(AccountFlow {
                     tx_hash: event.tx_hash.clone(),
                     hop,
@@ -1142,6 +1210,7 @@ impl<'a> AccountTracer<'a> {
                     role: AccountFlowRole::Payment,
                     note: Some(format!("swapped via {via}")),
                     mixed_in: mixed.clone(),
+                    swap: Some(swap_via.clone()),
                 });
                 let shares = apportion(equiv, &vec![1; received.len()]);
                 for (r, share) in received.iter().zip(shares) {
@@ -1162,6 +1231,7 @@ impl<'a> AccountTracer<'a> {
                             asset.symbol, "funds", r.asset.symbol
                         )),
                         mixed_in: mixed.clone(),
+                        swap: Some(swap_via.clone()),
                     });
                     self.add_colour(
                         (address.clone(), r.asset.contract.clone()),
@@ -1195,6 +1265,7 @@ impl<'a> AccountTracer<'a> {
             role: AccountFlowRole::Payment,
             note: None,
             mixed_in: mixed_at.clone(),
+            swap: None,
         });
         self.add_colour(
             (to.clone(), key.1.clone()),
@@ -1332,10 +1403,13 @@ impl<'a> AccountTracer<'a> {
                     self.stats.below_threshold += equivs[j];
                     self.small.push(AccountSmallBranch {
                         tx_hash: e.tx_hash.clone(),
-                        to: from.clone(),
+                        from: from.clone(),
+                        to: key.0.clone(),
                         asset: asset.clone(),
                         amount: amounts[j],
+                        seed_equivalent: equivs[j],
                         hop,
+                        mixed_in: mixed_at.clone(),
                     });
                     continue;
                 }
@@ -1352,6 +1426,7 @@ impl<'a> AccountTracer<'a> {
                     role: AccountFlowRole::Source,
                     note: None,
                     mixed_in: mixed_at.clone(),
+                    swap: None,
                 });
                 self.add_target(
                     (from.clone(), key.1.clone()),
@@ -1454,6 +1529,19 @@ impl<'a> AccountTracer<'a> {
                         asset.symbol, g.asset.symbol
                     )),
                     mixed_in: mixed_at.clone(),
+                    swap: Some(SwapVia {
+                        contract: g.to.clone(),
+                        name: self
+                            .labels
+                            .lookup(&g.to)
+                            .map(|l| label_title(&l))
+                            .or_else(|| {
+                                self.summaries
+                                    .get(&g.to)
+                                    .and_then(|s| s.as_ref().ok())
+                                    .and_then(|s| s.contract_name.clone())
+                            }),
+                    }),
                 });
                 self.add_target(
                     (recipient.clone(), g.asset.contract.clone()),
@@ -1580,6 +1668,10 @@ enum Terminate {
     Origin {
         title: String,
         claim: Claim,
+    },
+    /// Forward: funds destroyed (sent to the zero address). A fact; nobody holds them.
+    Burned {
+        title: String,
     },
     Unexplored(StopReason),
     /// More funds reached a key that already ended: add them to its lead.

@@ -98,6 +98,8 @@ pub struct MemoryAccount {
     failing: HashSet<Address>,
     /// Histories report `tx_index` 0, as token transfer lists do (transaction lookups keep it).
     pub histories_without_tx_index: bool,
+    /// The chain the source says it serves (default Ethereum; addresses stay as built).
+    pub chain: Option<Chain>,
     /// History page size.
     pub page: usize,
     pub calls: Mutex<HashMap<&'static str, u32>>,
@@ -132,6 +134,12 @@ impl MemoryAccount {
     /// Lookups of this address fail (data source error).
     pub fn with_failing(mut self, address: &Address) -> Self {
         self.failing.insert(address.clone());
+        self
+    }
+
+    /// Claims to serve `chain` (to test chain-specific engine rules on the same data).
+    pub fn with_chain(mut self, chain: Chain) -> Self {
+        self.chain = Some(chain);
         self
     }
 
@@ -178,7 +186,7 @@ impl AccountProvider for MemoryAccount {
     }
 
     fn chain(&self) -> Chain {
-        Chain::Ethereum
+        self.chain.unwrap_or(Chain::Ethereum)
     }
 
     async fn tip_height(&self) -> Result<u64, ProviderError> {

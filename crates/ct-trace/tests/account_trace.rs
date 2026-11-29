@@ -159,6 +159,39 @@ async fn histories_without_tx_positions_still_match_the_seed() {
     assert_eq!(from_1, 100_000_000, "{:#?}", r.flows);
 }
 
+/// Tron sources do not order transactions within a block: an outflow listed before the
+/// inflow that funded it (same block) must not look like a credit the history lacks.
+#[tokio::test]
+async fn tron_blocks_take_inflows_before_outflows() {
+    // Block 101: tx 3 (sorts first by hash) pays 150 out; tx 4 brings the 50 it needed.
+    let txs = [
+        victim_pays(),
+        atx(
+            3,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 150_000_000)],
+        ),
+        atx(
+            4,
+            101,
+            0,
+            &eth(9),
+            0,
+            &[(eth(9), eth(2), tok(), 50_000_000)],
+        ),
+    ];
+    let tron = MemoryAccount::new(txs.clone())
+        .without_history_tx_index()
+        .with_chain(ct_core::Chain::Tron);
+    let r = run(&tron, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.stats.shortfalls, 0, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(l.seed_equivalent, 100_000_000);
+}
+
 /// Address 2 already holds 100 untraced tokens, receives the 100 traced, then pays 50 to 4
 /// and 150 to 5.
 fn mixed_wallet() -> MemoryAccount {
@@ -423,6 +456,10 @@ async fn swaps_continue_in_the_asset_received() {
     assert_eq!(l.seed_equivalent, 100_000_000);
     assert!(l.mixed_in.is_some());
     assert!(r.flows.iter().any(|f| f.role == AccountFlowRole::Swap));
+    // Both sides of the swap name the contract, structurally (not only in the note).
+    let swaps: Vec<_> = r.flows.iter().filter_map(|f| f.swap.as_ref()).collect();
+    assert_eq!(swaps.len(), 2, "{:#?}", r.flows);
+    assert!(swaps.iter().all(|s| s.contract == eth(7)));
     // The router itself is not a lead.
     assert!(r.leads.iter().all(|l| l.address != Some(eth(7))));
 }
@@ -676,6 +713,100 @@ async fn backward_ends_at_newly_issued_tokens() {
     assert_eq!(l.amount, 100_000_000);
 }
 
+/// A label on the zero address (one GraphSense pack had one) must not hide mints, and funds
+/// sent there forward are destroyed, not "at a busy wallet".
+#[tokio::test]
+async fn the_zero_address_is_mint_and_burn_whatever_its_label() {
+    let zero = ct_core::Address::parse(
+        ct_core::Chain::Ethereum,
+        "0x0000000000000000000000000000000000000000",
+    )
+    .unwrap();
+    let txs = [
+        atx(
+            30,
+            90,
+            0,
+            &zero,
+            0,
+            &[(zero.clone(), eth(1), tok(), 100_000_000)],
+        ),
+        atx(
+            1,
+            100,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(2), tok(), 100_000_000)],
+        ),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), zero.clone(), tok(), 100_000_000)],
+        ),
+    ];
+    let mut zero_label = label(0, "maker_FAUCET", EntityCategory::Defi);
+    zero_label.address = zero.clone();
+    let labels = MemoryLabels::new([zero_label]);
+    let p = MemoryAccount::new(txs.clone()).with_activity(&zero, 1_000_000, 1_000_000);
+    let r = run_with(&p, &labels, seed_to(2, 1), back()).await;
+    assert_eq!(r.leads[0].kind, LeadKind::Mined, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].title, "Newly issued TOK");
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::Burned, "{:#?}", r.leads);
+    assert_eq!(l.address, Some(zero));
+    assert_eq!(l.claim, Claim::Fact);
+    assert_eq!(l.amount, 100_000_000);
+}
+
+/// A wallet whose only payment swaps everything at a labelled DEX pool is swapping, not a
+/// deposit address of the DEX: the swap is decoded and the funds go on in the asset received.
+#[tokio::test]
+async fn paying_only_a_dex_is_a_swap_not_a_deposit() {
+    // 2 (the seed, exempt from the deposit check) pays 3, which swaps it all at the pool.
+    let pool = eth(40);
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_000)],
+        ),
+        atx(
+            3,
+            102,
+            0,
+            &eth(3),
+            0,
+            &[
+                (eth(3), pool.clone(), tok(), 100_000_000),
+                (pool.clone(), eth(3), ether(), 3 * ETH),
+            ],
+        ),
+        atx(4, 103, 0, &eth(3), 0, &[(eth(3), eth(5), ether(), 3 * ETH)]),
+    ])
+    .with_contract(&pool, Some("UniswapV2Pair"))
+    .with_activity(&pool, 50_000, 50_000);
+    let labels = MemoryLabels::new([label(40, "Uniswap", EntityCategory::Dex)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert!(
+        r.leads.iter().all(|l| !l.title.contains("deposit address")),
+        "{:#?}",
+        r.leads
+    );
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(5))).unwrap();
+    assert_eq!(l.asset, ether());
+    assert_eq!(l.seed_equivalent, 100_000_000);
+}
+
 #[tokio::test]
 async fn backward_goes_through_swaps() {
     // 1 swapped 2 ETH for 100 tokens at router 7, then paid the tokens to 2 (the seed);
@@ -716,6 +847,13 @@ async fn backward_goes_through_swaps() {
     assert_eq!(l.asset.symbol, "ETH");
     assert_eq!(l.amount, 2 * ETH);
     assert_eq!(l.seed_equivalent, 100_000_000);
+    let s = r.flows.iter().find_map(|f| f.swap.as_ref()).unwrap();
+    assert_eq!(s.contract, eth(7));
+    // The graph starts at the seed's sender, not at the swap contract.
+    let g = ct_trace::account::graph::build(&r);
+    let start: Vec<_> = g.nodes.iter().filter(|n| n.seed).collect();
+    assert_eq!(start.len(), 1);
+    assert_eq!(start[0].address, eth(1).to_string());
 }
 
 #[tokio::test]

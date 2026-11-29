@@ -289,7 +289,17 @@ How account traces work is decided in ADR-0012; in short (implemented in
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:
   its "black hole" address) end as "Newly issued", and credits the history does not show as
-  "Credited without a transfer".
+  "Credited without a transfer". Forward, funds sent to the zero address are "Destroyed"
+  (burned; a fact). The zero address is recognised before labels (a label on it would hide
+  every mint and burn).
+- **Same transfer, two sources.** A transfer is recognised by its transaction, block and
+  index within it, not by its position in the block: token transfer lists (Blockscout,
+  TronGrid) do not say where a transaction sits in its block, while the transaction
+  lookup does.
+- **Order within a Tron block.** Tron sources do not give the order of transactions in a
+  block, so within one block incoming transfers are taken to come first, then fees, then
+  outgoing transfers (an address cannot spend what it has not received). Ethereum
+  histories are in exact chain order.
 - **Swaps** (§4.3) continue in the asset received.
 - **Accounting.** Every lead says how much of the seed amount it stands for
   (`seed_equivalent`, equal to its amount unless swapped): leads + fees + small branches
@@ -308,7 +318,10 @@ Reference: Victor, *Address Clustering Heuristics for Ethereum*, FC 2020.
 Implemented (`ct_heuristics::account::deposit_pattern`): every payment the address made in
 the asset went to one wallet and left at most 1% of the payment behind
 (`SWEEP_LEFTOVER_PER_MILLE`); it received from at least one other address; and the common
-destination is labelled (exchange, …) or busy. Medium; High with 3+ sweeps from 2+
+destination is a custodial service by label (exchange, token issuer, swap service, payment
+processor, wallet service, gambling, darknet market, sanctioned, unidentified service) or
+busy and not a contract. A wallet that always pays the same DEX pool, bridge, DeFi protocol
+or mixer is swapping or bridging, not depositing (its swaps are decoded, §4.3). Medium; High with 3+ sweeps from 2+
 senders, or when a token deposit address got its first native coin (to pay the sweep's fee)
 from the collecting wallet itself (gas funding, §4.2; the funder is listed as evidence
 either way). The lead is at the deposit address, named from the destination's label when it
@@ -327,7 +340,8 @@ Implemented: when traced funds leave an address to a contract and the same trans
 pays that address another asset, the trace continues at the address in the received asset:
 the traced share of what was sent, applied to what came back (an allocation, Medium). The
 graph shows the swap through the contract; the edge names it from labels or the verified
-contract name. Backward, funds that came out of a swap are traced back through what the
+contract name; both sides of the swap carry the contract (`swap` on flows and graph
+edges). Backward, funds that came out of a swap are traced back through what the
 recipient gave in the same transaction. Swaps that pay a different address (swap and send)
 end at the contract.
 
@@ -350,7 +364,9 @@ Bitcoin every rule but pro-rata is planned; on Ethereum and Tron all five are im
 Shares are rounded down to the satoshi (within one split, the remainder goes to the largest
 output); what rounding loses is counted as fees, so amounts can be a few satoshis below a
 coin's value when several traced coins meet in one transaction.
-The rule used is recorded with every trace.
+The rule used is recorded with every trace. Under Poison, once other funds have been
+counted as traced (they arrived while traced funds were held, or were held when traced
+funds arrived), every later amount from that address is an upper bound, never a fact.
 
 ## 6. Confidence
 

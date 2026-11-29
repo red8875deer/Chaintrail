@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use ct_core::{Asset, Claim, Confidence, EntityCategory};
 use serde::{Deserialize, Serialize};
 
-use super::report::{AccountFlowRole, AccountLead, AccountTraceReport, units};
+use super::report::{AccountFlowRole, AccountLead, AccountTraceReport, SwapVia, units};
 use crate::graph::short_address;
 use crate::report::{Direction, LeadKind};
 
@@ -62,6 +62,9 @@ pub struct AccountGraphEdge {
     pub role: AccountFlowRole,
     pub note: Option<String>,
     pub mixed_in: Option<String>,
+    /// The contract of a swap (see [`AccountFlow::swap`]).
+    #[serde(default)]
+    pub swap: Option<SwapVia>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -71,7 +74,10 @@ pub struct AccountGraphView {
 }
 
 fn named(lead: &AccountLead) -> bool {
-    matches!(lead.kind, LeadKind::Endpoint | LeadKind::Mined)
+    matches!(
+        lead.kind,
+        LeadKind::Endpoint | LeadKind::Mined | LeadKind::Burned
+    )
 }
 
 pub fn build(report: &AccountTraceReport) -> AccountGraphView {
@@ -150,6 +156,7 @@ pub fn build(report: &AccountTraceReport) -> AccountGraphView {
                     role: f.role.clone(),
                     note: f.note.clone(),
                     mixed_in: f.mixed_in.clone(),
+                    swap: f.swap.clone(),
                 });
                 edge_index.insert(id, edges.len() - 1);
             }
@@ -211,28 +218,15 @@ pub fn build(report: &AccountTraceReport) -> AccountGraphView {
             node.confidence = Some(Claim::Fact.confidence());
         }
     }
-    // The start: the seed recipient (forward) or the seed sender (backward).
-    let start = report
-        .seed
-        .split(" → ")
-        .nth(1)
-        .and_then(|s| s.split(' ').next())
-        .map(str::to_string);
+    // The start: the seed recipient (forward) or the seed sender (backward), as the report
+    // records them (a backward trace's first flow can be a swap through a contract).
     let start_id = if forward {
-        start
+        report.seed_to.to_string()
     } else {
-        report
-            .flows
-            .iter()
-            .filter(|f| f.hop == 1)
-            .map(|f| f.to.to_string())
-            .next()
-            .or(start)
+        report.seed_from.to_string()
     };
-    if let Some(id) = start_id {
-        let n = node(&id, 0, &mut nodes);
-        nodes[n].seed = true;
-    }
+    let n = node(&start_id, 0, &mut nodes);
+    nodes[n].seed = true;
     for seen in &report.labels_seen {
         if let Some(&i) = index.get(&seen.address.to_string()) {
             let n = &mut nodes[i];
