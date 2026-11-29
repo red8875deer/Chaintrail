@@ -86,7 +86,14 @@ Dates are not committed; quality is.
 - [x] Account trace engine, forward and backward, with endpoints (labels, contracts, busy wallets), fees, re-arrivals and seed equivalents (ADR-0012)
 - [x] DEX swap decoding (value continues in output token; backward through what was given)
 - [x] UI for Ethereum and Tron: transaction page (every transfer, official/look-alike token check), address page (activity newest first, paged), trace form with asset and allocation rule (Poison marked as an upper bound), swaps drawn as their own step, records/freeze blocks, exports with the asset and rule per row, continuations; one trace model shared with Bitcoin (`lib/model.ts`)
+- [x] Ethereum and Tron on by default in the app, `chaintrail serve` and the CLI (`eth`/`tron` `tx`, `address`, `trace`), behind the local cache
+- [x] Golden cases on real chain data: Exchange 10 (USDT) and Exchange 3 (YEE) on Ethereum, Hamas donations (USDT) on Tron; a backward Tron case (SDNY 2025) is being recorded
+- [x] First real runs' fixes: a transfer known by transaction and index (token lists give no position in the block); Tron blocks take inflows first; a rate-limited source is tried last, not skipped, and the client slows a refusing host down; Tron block-height lookups run in parallel
+- [x] UI review fixes: zero address is mint/burn before labels ("Destroyed" leads); only custodial services collect deposits (a wallet paying one DEX pool is swapping); Poison amounts never facts; report carries the seed transfer; structured swap contract on flows and edges; small branches with seed equivalent and mixing; status names the Ethereum/Tron sources; account trails checked
 - [ ] Replace the synthetic Ethereum/Tron UI fixtures with recordings from the real adapters
+- [ ] Token balances on the address page (the freeze block re-checks only the native balance)
+- [ ] Faster Tron token histories (TRC-20 lists give no block numbers: one lookup per incoming transfer)
+- [ ] Rule-independent lower bound for amounts after dust or address-poisoning deposits (they make every later amount an allocation today)
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)

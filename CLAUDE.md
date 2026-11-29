@@ -47,6 +47,9 @@ cargo test --workspace -- --ignored    # live API tests (needs network)
 CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's missing API fixtures once
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward]
+cargo run -p ct-cli -- eth|tron tx <hash> | address <addr> [--cursor C]
+cargo run -p ct-cli -- eth|tron trace <hash> --to ADDR [--token CONTRACT] [--backward] [--rule pro-rata|fifo|lifo|libr|poison]
+# record an account golden case: … trace … --no-labels --record crates/ct-trace/tests/golden/account/<case>.json
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
 # regenerate GraphSense packs: python3 -B tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels

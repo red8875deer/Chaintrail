@@ -24,14 +24,27 @@ The engine asks a source (`ct_providers::AccountProvider`) for:
 - `account(address)`: contract or not, verified contract name, activity counts, balance.
 
 Every movement has a chain position (block, transaction position, position in the
-transaction), so histories are ordered exactly.
+transaction), so histories are ordered exactly where the source gives the position (see the
+amendment below for where it does not).
 
-Sources: Ethereum from **eth.blockscout.com** (its Etherscan-compatible `module=account`
-API gives ascending, block-ranged lists of transactions, internal transactions and token
-transfers; REST v2 gives transactions and address details). Tron from **api.trongrid.io**
+Sources: Ethereum from **eth.blockscout.com** (its REST API v2 for history, transactions and
+address details). Tron from **api.trongrid.io**
 (`/v1/accounts/{address}/transactions[/trc20]` in ascending order with time filters;
 `/wallet/gettransactioninfobyid` for fees and internal transfers), with
 apilist.tronscanapi.com as fallback. No API key is required.
+
+**Amendment (2026-11-29, after the adapters and the first real traces).**
+- Blockscout's Etherscan-compatible `/api` now allows only about 10 requests per 15 minutes
+  without a key, too few to page histories, so the REST API v2 (about 180 a minute) is used
+  for everything; its internal-transaction and token lists come newest first and are walked
+  down to each page's first block (DATA_SOURCES.md).
+- Token transfer lists (Blockscout, TronGrid) do not give a transaction's position in its
+  block (`tx_index` 0), while transaction lookups do. The engine therefore recognises a
+  transfer by transaction, block and index, never by full position; and on Tron, where
+  transactions in one block are unordered, it takes a block's inflows before its fees and
+  outflows (TRACING.md §4).
+- A source that is cooling down after a refusal is tried last instead of skipped, since the
+  others may not offer the call at all (Tronscan has no history).
 
 ### Allocation: simulate the address's timeline
 For each address and asset the trace reached, the engine replays the address's history in

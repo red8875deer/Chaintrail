@@ -409,6 +409,19 @@ replayed offline from recorded chain data on every test run:
 | Lazarus exchange hack (2018): peel chain | Forfeiture complaint 1:20-cv-00606, ¶¶ 44–45, Attachment A | Address B's 3,800 BTC peel chain → the VCE5 and VCE6 accounts (Defendant Properties 68, 59) and Address F (1,800 BTC) | Partly: the two accounts are the complaint's addresses; B and F are matched on chain by amount and time |
 | Lazarus exchange hack (2018): regathering | Same, ¶ 44 | a funding coin of the 80-address transfer reaches Address B (regathering rule, not a service sweep) | Partly: the transaction matches ¶44's description (80 addresses, 3,800 BTC, 11 July 2018) |
 
+Account chains (`tests/golden/account/`, recorded with `chaintrail eth|tron trace …
+--no-labels --record`; the runner counts the seed amount at the seed address forward):
+
+| Case | Document | What the trace must reproduce | Verified against the document |
+|---|---|---|---|
+| Exchange 10 hack (2019), Ethereum USDT | Forfeiture complaint 1:20-cv-02396 (D.D.C.), ¶¶ 50, 59, Attachment A | 194,591.33 USDT → Defendant Property 170 → DP171 (194,491.33; 100 went elsewhere), then a busy wallet | Yes: full addresses in Attachment A |
+| Exchange 3 hack (2019), Ethereum YEE token | Same complaint, ¶ 35 | 4,342,294.43 YEE → DP5 → DP6 (a busy exchange wallet) | Yes: full addresses in Attachment A |
+| Hamas donations (2025), Tron USDT | Seizure affidavit, ¶ 76 | TP36's 43,700.50 USDT → about 23,600 to Binance user 419517072 (TP37) and about 20,000 to Binance user 128863638, both found as deposit addresses of one busy wallet, gas-funded by one wallet | Partly: TP35–37 are the affidavit's addresses; the second deposit address is matched by amount and time |
+
+The first real Ethereum run found that a seed transfer was counted twice (token lists give
+no position in the block); the first real Tron runs found that one rate-limited reply could
+lose every branch. Both are fixed and covered by tests.
+
 Each case file quotes the document and states exactly what is and is not verified.
 
 ## 8. Known limits
@@ -416,6 +429,13 @@ Each case file quotes the document and states exactly what is and is not verifie
 - **Monero, shielded Zcash:** not traceable. The trace records the entry point.
 - **Off-chain exchanges / instant swappers:** the link between deposit and withdrawal is
   inside the service. Matching by amount and time is reported as *probable* at best.
+- **Tron token histories are slow on the free API:** TronGrid's TRC-20 lists give no block
+  numbers, so each incoming transfer whose block is not in the address's transaction list
+  costs one lookup (about 3 a second). A first trace through busy Tron addresses can take
+  minutes; the local cache makes repeats instant.
+- **Account-chain balances the history does not show** (staking, rewards, Tether's
+  destruction of frozen funds, which emits no transfer) appear as "Credited without a
+  transfer" backward, or as a shortfall in the replay.
 - **On-demand analysis:** clusters are built from what the trace touched, not from the
   whole chain, so they can be smaller than the true wallet. This under-merges (safe)
   rather than over-merges (dangerous).
