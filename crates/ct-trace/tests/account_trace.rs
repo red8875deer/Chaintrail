@@ -972,3 +972,446 @@ async fn random_graphs_always_balance() {
         }
     }
 }
+
+/// 2 sends 60 to 3 and 40 to 4; 4 already held 40 others and pays 70 to 3.
+fn two_routes_one_mixed() -> MemoryAccount {
+    MemoryAccount::new([
+        atx(9, 90, 0, &eth(9), 0, &[(eth(9), eth(4), tok(), 40_000_000)]),
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 60_000_000)],
+        ),
+        atx(
+            3,
+            102,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(4), tok(), 40_000_000)],
+        ),
+        atx(
+            4,
+            103,
+            0,
+            &eth(4),
+            0,
+            &[(eth(4), eth(3), tok(), 70_000_000)],
+        ),
+    ])
+}
+
+/// An endpoint that takes more funds after its lead was made: the later part (35 of 4's
+/// 70, pro-rata) is an allocation, so the lead's amount is no longer an on-chain fact.
+#[tokio::test]
+async fn an_endpoint_reached_again_through_a_mixed_wallet_is_an_allocation() {
+    let p = two_routes_one_mixed();
+    let labels = MemoryLabels::new([label(3, "Example Exchange", EntityCategory::Exchange)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(l.amount, 95_000_000);
+    assert_eq!(l.mixed_in, Some(hash(4)), "{l:#?}");
+    // Without the label, the same funds rest at 3: an allocation too.
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(l.kind, LeadKind::AtRest);
+    assert!(l.mixed_in.is_some());
+    assert_eq!(l.confidence, Confidence::Medium);
+}
+
+/// Backward through a swap whose payer is at the hop limit: the funds are counted once
+/// (the swap contract's targets were also reported as "hop limit" once: 200%).
+#[tokio::test]
+async fn backward_swaps_at_the_hop_limit_count_once() {
+    let p = MemoryAccount::new([
+        atx(
+            40,
+            90,
+            0,
+            &eth(40),
+            0,
+            &[(eth(40), eth(1), ether(), 2 * ETH)],
+        ),
+        atx(
+            41,
+            95,
+            0,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(7), ether(), 2 * ETH),
+                (eth(7), eth(1), tok(), 100_000_000),
+            ],
+        ),
+        atx(
+            1,
+            100,
+            0,
+            &eth(1),
+            0,
+            &[(eth(1), eth(2), tok(), 100_000_000)],
+        ),
+    ])
+    .with_contract(&eth(7), Some("SwapRouter"));
+    for max_hops in 1..4 {
+        let r = run(&p, seed_to(2, 1), AccountTraceConfig { max_hops, ..back() }).await;
+        assert!(
+            r.leads.iter().all(|l| l.address != Some(eth(7))),
+            "{:#?}",
+            r.leads
+        );
+    }
+}
+
+/// A deposit address first reached at the hop limit (parked), then by a shorter route:
+/// everything there is one deposit lead, not also "hop limit" (170%).
+#[tokio::test]
+async fn funds_parked_at_the_hop_limit_join_a_later_endpoint() {
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(5), tok(), 70_000_000)],
+        ),
+        atx(
+            3,
+            101,
+            1,
+            &eth(2),
+            0,
+            &[(eth(2), eth(7), tok(), 30_000_000)],
+        ),
+        atx(
+            4,
+            102,
+            0,
+            &eth(5),
+            0,
+            &[(eth(5), eth(6), tok(), 70_000_000)],
+        ),
+        atx(
+            5,
+            103,
+            0,
+            &eth(6),
+            0,
+            &[(eth(6), eth(3), tok(), 70_000_000)],
+        ),
+        atx(
+            6,
+            104,
+            0,
+            &eth(7),
+            0,
+            &[(eth(7), eth(3), tok(), 30_000_000)],
+        ),
+        atx(
+            7,
+            105,
+            0,
+            &eth(3),
+            0,
+            &[(eth(3), eth(4), tok(), 100_000_000)],
+        ),
+    ])
+    .with_activity(&eth(4), 50_000, 80_000);
+    let r = run(
+        &p,
+        seed_to(2, 1),
+        AccountTraceConfig {
+            max_hops: 3,
+            ..fwd()
+        },
+    )
+    .await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].title, "Likely service: deposit address");
+    assert_eq!(r.leads[0].amount, 100_000_000);
+}
+
+/// Random graphs with the things that end or redirect a branch: a busy hot wallet that
+/// addresses sweep to, a labelled exchange, swaps at a router (both ways), small budgets
+/// and minimums. Leads + fees + small branches = the seed, forward and backward.
+#[tokio::test]
+async fn random_graphs_with_services_and_swaps_always_balance() {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let rules = [
+        AllocationRule::ProRata,
+        AllocationRule::Fifo,
+        AllocationRule::Lifo,
+        AllocationRule::Libr,
+    ];
+    const HOT: u16 = 20;
+    const EXCHANGE: u16 = 21;
+    const ROUTER: u16 = 7;
+    let labels = MemoryLabels::new([label(
+        EXCHANGE,
+        "Example Exchange",
+        EntityCategory::Exchange,
+    )]);
+    for round in 0..600u32 {
+        let users: Vec<u16> = vec![1, 2, 3, 4, 5, 6, 8, 9];
+        let mut tokens = [0u128; 32];
+        let mut ether_bal = [0u128; 32];
+        let mut txs = Vec::new();
+        let mut n = 1u32;
+        for (i, a) in users.iter().enumerate() {
+            let v = 1_000 + rng.below(1_000_000) as u128;
+            tokens[*a as usize] = v;
+            txs.push(atx(
+                n,
+                10 + i as u64,
+                0,
+                &eth(100 + a),
+                0,
+                &[(eth(100 + a), eth(*a), tok(), v)],
+            ));
+            n += 1;
+            let e = 1_000 + rng.below(1_000_000) as u128;
+            ether_bal[*a as usize] = e;
+            txs.push(atx(
+                n,
+                10 + i as u64,
+                1,
+                &eth(200 + a),
+                0,
+                &[(eth(200 + a), eth(*a), ether(), e)],
+            ));
+            n += 1;
+        }
+        let mut seed = None;
+        for step in 0..40u64 {
+            let from = users[rng.below(users.len() as u64) as usize];
+            let block = 100 + step;
+            let fee = if rng.below(3) == 0 {
+                rng.below(50) as u128
+            } else {
+                0
+            };
+            if ether_bal[from as usize] < fee {
+                continue;
+            }
+            ether_bal[from as usize] -= fee;
+            match rng.below(10) {
+                // Swap tokens for ether at the router, or ether for tokens.
+                0 | 1 if tokens[from as usize] > 0 && ether_bal[from as usize] > 0 => {
+                    let (give, get): (ct_core::Asset, ct_core::Asset) = if rng.below(2) == 0 {
+                        (tok(), ether())
+                    } else {
+                        (ether(), tok())
+                    };
+                    let bal = if give == tok() {
+                        &mut tokens
+                    } else {
+                        &mut ether_bal
+                    };
+                    let x = 1 + rng.below(bal[from as usize] as u64) as u128;
+                    bal[from as usize] -= x;
+                    let y = 1 + rng.below(1_000_000) as u128;
+                    let got_token = get == tok();
+                    if get == tok() {
+                        tokens[from as usize] += y
+                    } else {
+                        ether_bal[from as usize] += y
+                    }
+                    txs.push(atx(
+                        n,
+                        block,
+                        0,
+                        &eth(from),
+                        fee,
+                        &[
+                            (eth(from), eth(ROUTER), give, x),
+                            (eth(ROUTER), eth(from), get, y),
+                        ],
+                    ));
+                    if seed.is_none() && step >= 3 && got_token {
+                        seed = Some((n, from));
+                    }
+                }
+                // Sweep everything to the hot wallet, or pay the exchange.
+                2 | 3 if tokens[from as usize] > 0 => {
+                    let to = if rng.below(2) == 0 { HOT } else { EXCHANGE };
+                    let x = tokens[from as usize];
+                    tokens[from as usize] = 0;
+                    txs.push(atx(
+                        n,
+                        block,
+                        0,
+                        &eth(from),
+                        fee,
+                        &[(eth(from), eth(to), tok(), x)],
+                    ));
+                }
+                _ if tokens[from as usize] > 0 => {
+                    let mut to = users[rng.below(users.len() as u64) as usize];
+                    if to == from {
+                        to = users
+                            [(users.iter().position(|u| *u == from).unwrap() + 1) % users.len()];
+                    }
+                    let x = 1 + rng.below(tokens[from as usize] as u64) as u128;
+                    tokens[from as usize] -= x;
+                    tokens[to as usize] += x;
+                    txs.push(atx(
+                        n,
+                        block,
+                        0,
+                        &eth(from),
+                        fee,
+                        &[(eth(from), eth(to), tok(), x)],
+                    ));
+                    if seed.is_none() && step >= 3 {
+                        seed = Some((n, to));
+                    }
+                }
+                _ => continue,
+            }
+            n += 1;
+        }
+        let Some((seed_tx, seed_addr)) = seed else {
+            continue;
+        };
+        let p = MemoryAccount::new(txs)
+            .with_contract(&eth(ROUTER), Some("SwapRouter"))
+            .with_activity(&eth(HOT), 50_000, 80_000);
+        let rule = rules[(round as usize) % rules.len()];
+        let config = AccountTraceConfig {
+            rule,
+            max_hops: 1 + rng.below(6) as u32,
+            max_addresses: 1 + rng.below(20) as u32,
+            min_amount: Some(1 + rng.below(3) as u128 * 1_000),
+            ..fwd()
+        };
+        let seed = AccountSeed {
+            tx_hash: hash(seed_tx),
+            to: eth(seed_addr),
+            token: Some(eth(500)),
+        };
+        let Ok(probe) = trace_account(&p, &labels, seed.clone(), config.clone(), &mut |_| {}).await
+        else {
+            continue; // the minimum is more than the seed
+        };
+        drop(probe);
+        eprintln!(
+            "round {round} rule {rule:?} hops {} addresses {}",
+            config.max_hops, config.max_addresses
+        );
+        let backward = AccountTraceConfig {
+            direction: Direction::Backward,
+            ..config.clone()
+        };
+        for config in [config, backward] {
+            let r = run_with(&p, &labels, seed.clone(), config).await;
+            for l in &r.leads {
+                assert!(l.seed_equivalent <= r.seed_amount, "{rule:?}: {l:?}");
+            }
+        }
+    }
+}
+
+/// One transaction pays 3 and 4 from 2 (two Transfer events, logs 0 and 1). TronGrid's
+/// TRC-20 list numbers each address's own transfers in it (4's is its first), the
+/// transaction lookup numbers logs: the same transfer must still be recognised, or 4's
+/// funds look mixed with a copy of themselves (and backward, "credited without a transfer").
+fn two_payments_in_one_tx() -> MemoryAccount {
+    MemoryAccount::new([
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[
+                (eth(2), eth(3), tok(), 60_000_000),
+                (eth(2), eth(4), tok(), 40_000_000),
+            ],
+        ),
+        atx(
+            3,
+            102,
+            0,
+            &eth(4),
+            0,
+            &[(eth(4), eth(5), tok(), 40_000_000)],
+        ),
+    ])
+    .without_history_tx_index()
+    .with_history_ordinals()
+    .with_chain(ct_core::Chain::Tron)
+}
+
+#[tokio::test]
+async fn transfers_numbered_differently_by_two_sources_are_one_transfer() {
+    let p = two_payments_in_one_tx();
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(5))).unwrap();
+    assert_eq!(l.amount, 40_000_000, "{:#?}", r.leads);
+    assert_eq!(l.claim, Claim::Fact, "{l:#?}");
+    assert!(
+        r.leads.iter().all(|l| l.address != Some(eth(4))),
+        "{:#?}",
+        r.leads
+    );
+    // Seeded at the second transfer of the transaction (log 1, 4's first row).
+    let r = run(&p, seed_to(4, 2), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].claim, Claim::Fact);
+    // Backward from 4 → 5: all of it from 2, then from 1.
+    let r = run(&p, seed_to(5, 3), back()).await;
+    // (The victim's own funding is not in the test data: that part ends at 1.)
+    assert!(
+        r.leads
+            .iter()
+            .all(|l| l.address == Some(eth(1)) || l.title != "Credited without a transfer"),
+        "{:#?}",
+        r.leads
+    );
+    let from_1: u128 = r
+        .flows
+        .iter()
+        .filter(|f| f.from == eth(1))
+        .map(|f| f.seed_equivalent)
+        .sum();
+    assert_eq!(from_1, 40_000_000, "{:#?}", r.flows);
+}
+
+/// Traced back from tokens paid by the swap contract itself (the seed's sender is the
+/// pool): through what the recipient gave for them.
+#[tokio::test]
+async fn backward_from_a_swap_output_goes_through_the_swap() {
+    let p = MemoryAccount::new([
+        atx(
+            40,
+            90,
+            0,
+            &eth(40),
+            0,
+            &[(eth(40), eth(1), ether(), 2 * ETH)],
+        ),
+        atx(
+            41,
+            95,
+            0,
+            &eth(1),
+            0,
+            &[
+                (eth(1), eth(7), ether(), 2 * ETH),
+                (eth(7), eth(1), tok(), 100_000_000),
+            ],
+        ),
+    ])
+    .with_contract(&eth(7), Some("SwapRouter"));
+    let r = run(&p, seed_to(1, 41), back()).await;
+    assert_eq!(r.stats.swaps, 1, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(40))).unwrap();
+    assert_eq!(l.amount, 2 * ETH);
+}

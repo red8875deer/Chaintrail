@@ -80,6 +80,41 @@ fn same_transfer(a: &ChainPosition, a_hash: &str, b: &ChainPosition, b_hash: &st
     a_hash == b_hash && a.block_height == b.block_height && a.index == b.index
 }
 
+/// The history event that is the transfer seen elsewhere as (`tx_hash`, `pos`) with
+/// `counterparty` (the sender of an inflow, the recipient of an outflow): the same position
+/// if the history has it, else the first event of the same transaction with the same
+/// counterparty and at least `amount` not in `taken`. Sources do not always number a
+/// transaction's transfers alike (TronGrid's TRC-20 lists count an address's own transfers,
+/// its transaction lookup counts event logs; Tronscan lists them in its own order).
+fn find_event(
+    history: &[HEvent],
+    inflow: bool,
+    tx_hash: &str,
+    pos: &ChainPosition,
+    counterparty: Option<&Address>,
+    amount: u128,
+    taken: &[bool],
+) -> Option<usize> {
+    fn side(e: &HEvent, inflow: bool) -> Option<&Address> {
+        match &e.kind {
+            HKind::In(from) if inflow => Some(from),
+            HKind::Out(to) if !inflow => Some(to),
+            _ => None,
+        }
+    }
+    history
+        .iter()
+        .position(|e| side(e, inflow).is_some() && same_transfer(&e.pos, &e.tx_hash, pos, tx_hash))
+        .or_else(|| {
+            history.iter().enumerate().position(|(i, e)| {
+                e.tx_hash == tx_hash
+                    && !taken.get(i).copied().unwrap_or(false)
+                    && e.amount >= amount
+                    && side(e, inflow).is_some_and(|c| Some(c) == counterparty)
+            })
+        })
+}
+
 #[derive(Debug, Clone)]
 enum HKind {
     In(Address),
@@ -96,12 +131,11 @@ struct HEvent {
     amount: u128,
 }
 
-/// What became of a key that is not followed: its lead absorbs every traced inflow.
+/// What became of a key that is not followed: its lead holds every traced inflow (forward)
+/// or traced outflow (backward) not sent on before it ended.
 #[derive(Debug, Clone)]
 struct Terminal {
     lead: usize,
-    absorbed_amount: u128,
-    absorbed_equiv: u128,
 }
 
 #[derive(Default)]
@@ -227,7 +261,12 @@ pub async fn trace_account(
         let colour = Colour {
             pos: tr.position(),
             tx_hash: tr.tx_hash.clone(),
-            from: Some(tr.from.clone()),
+            // The address next to it on the path: forward the sender, backward the recipient
+            // (whose funding the sender's outflow is).
+            from: Some(match t.config.direction {
+                Direction::Forward => tr.from.clone(),
+                Direction::Backward => tr.to.clone(),
+            }),
             time,
             amount: share,
             equiv: share,
@@ -508,43 +547,46 @@ impl<'a> AccountTracer<'a> {
             Direction::Forward => st.colours.clone(),
             Direction::Backward => st.targets.values().cloned().collect(),
         };
-        let amount: u128 = items.iter().map(|c| c.amount).sum();
-        let equiv: u128 = items.iter().map(|c| c.equiv).sum();
-        if let Some(term) = st.terminal.clone() {
-            let (da, de) = (
-                amount.saturating_sub(term.absorbed_amount),
-                equiv.saturating_sub(term.absorbed_equiv),
-            );
-            let lead = &mut self.leads[term.lead];
-            lead.amount += da;
-            lead.seed_equivalent += de;
-            let st = self.keys.get_mut(key).expect("known");
-            st.terminal = Some(Terminal {
-                lead: term.lead,
-                absorbed_amount: amount,
-                absorbed_equiv: equiv,
-            });
-            return;
-        }
-        // Earlier replays may already have sent part of these funds on: only the rest ends here.
+        let mixed_in = items.iter().find_map(|c| c.mixed_at.clone());
+        // Earlier replays (or swaps traced back) may already have sent part of these funds
+        // on, and part may still be held: only the rest ends here.
         let sent: (u128, u128) = st
             .emitted
             .values()
             .fold((0, 0), |acc, v| (acc.0 + v.0, acc.1 + v.1));
-        let rest = self.keys[key]
+        let rest = st
             .rest_lead
             .map(|i| (self.leads[i].amount, self.leads[i].seed_equivalent))
             .unwrap_or_default();
-        let (amount, equiv) = (
-            amount.saturating_sub(sent.0 + rest.0),
-            equiv.saturating_sub(sent.1 + rest.1),
-        );
+        let amount = items
+            .iter()
+            .map(|c| c.amount)
+            .sum::<u128>()
+            .saturating_sub(sent.0 + rest.0);
+        let equiv = items
+            .iter()
+            .map(|c| c.equiv)
+            .sum::<u128>()
+            .saturating_sub(sent.1 + rest.1);
+        if let Some(term) = st.terminal.clone() {
+            // More funds reached a key that already ended: its lead takes them.
+            let lead = &mut self.leads[term.lead];
+            lead.amount = amount;
+            lead.seed_equivalent = equiv;
+            self.note_mixing(term.lead, mixed_in);
+            return;
+        }
+        // Funds parked here at the hop limit end here too (they are at this address).
+        if let Some((i, _, _)) = self.keys[key].parked_lead {
+            self.leads[i].amount = 0;
+            self.leads[i].seed_equivalent = 0;
+            self.keys.get_mut(key).expect("known").parked_lead = None;
+        }
         let main = items
             .iter()
             .min_by_key(|c| c.hop)
             .cloned()
             .expect("a key has traced funds before it ends");
-        let mixed_in = items.iter().find_map(|c| c.mixed_at.clone());
         let (kind, title, category, claim) = match how {
             Terminate::Unexplored(stop) => {
                 let title = match &stop {
@@ -589,17 +631,28 @@ impl<'a> AccountTracer<'a> {
             mixed_in,
         });
         let lead = self.leads.len() - 1;
-        let total: (u128, u128) = (
-            self.leads[lead].amount + sent.0 + rest.0,
-            self.leads[lead].seed_equivalent + sent.1 + rest.1,
-        );
         let st = self.keys.get_mut(key).expect("known");
         st.decided = true;
-        st.terminal = Some(Terminal {
-            lead,
-            absorbed_amount: total.0,
-            absorbed_equiv: total.1,
-        });
+        st.terminal = Some(Terminal { lead });
+    }
+
+    /// A lead that takes more funds after it was made: once any of them were mixed with other
+    /// funds, its amount is an allocation (and a lead whose claim was only about the amount,
+    /// funds at rest or not followed, becomes an inference about it).
+    fn note_mixing(&mut self, lead: usize, mixed_in: Option<String>) {
+        let rule = self.config.rule;
+        let l = &mut self.leads[lead];
+        let Some(m) = mixed_in else { return };
+        if l.mixed_in.is_some() {
+            return;
+        }
+        l.mixed_in = Some(m.clone());
+        if l.claim == Claim::Fact
+            && matches!(l.kind, LeadKind::AtRest | LeadKind::Unexplored { .. })
+        {
+            l.claim = amount_claim(&Some(m), rule);
+            l.confidence = l.claim.confidence();
+        }
     }
 
     /// Endpoint, origin or stop decided from labels and the address's summary (no history).
@@ -772,6 +825,7 @@ impl<'a> AccountTracer<'a> {
                 self.leads[i].amount = amount;
                 self.leads[i].seed_equivalent = equiv;
                 self.keys.get_mut(key).expect("known").parked_lead = Some((i, amount, equiv));
+                self.note_mixing(i, parked.iter().find_map(|c| c.mixed_at.clone()));
             }
             None if parked.is_empty() => {}
             None => {
@@ -928,12 +982,42 @@ impl<'a> AccountTracer<'a> {
         // history does not show (it should) is added where it happened.
         let mut timeline: Vec<(ChainPosition, Event, Option<usize>)> = Vec::new();
         let mut placed = vec![false; colours.len()];
+        // Which history event each traced inflow is.
+        let mut taken = vec![false; history.len()];
+        let mut event_of: Vec<Option<usize>> = vec![None; colours.len()];
+        for exact in [true, false] {
+            for (ci, c) in colours.iter().enumerate() {
+                if event_of[ci].is_some() {
+                    continue;
+                }
+                let found = if exact {
+                    history.iter().position(|e| {
+                        matches!(e.kind, HKind::In(_))
+                            && same_transfer(&c.pos, &c.tx_hash, &e.pos, &e.tx_hash)
+                    })
+                } else {
+                    find_event(
+                        &history,
+                        true,
+                        &c.tx_hash,
+                        &c.pos,
+                        c.from.as_ref(),
+                        c.amount,
+                        &taken,
+                    )
+                };
+                if let Some(i) = found {
+                    event_of[ci] = Some(i);
+                    taken[i] = true;
+                }
+            }
+        }
         for (hi, e) in history.iter().enumerate() {
             match &e.kind {
                 HKind::In(_) => {
                     let mut left = e.amount;
                     for (ci, c) in colours.iter().enumerate() {
-                        if !placed[ci] && same_transfer(&c.pos, &c.tx_hash, &e.pos, &e.tx_hash) {
+                        if !placed[ci] && event_of[ci] == Some(hi) {
                             let a = c.amount.min(left);
                             if a < c.amount {
                                 self.stats.over_allocated +=
@@ -1076,27 +1160,32 @@ impl<'a> AccountTracer<'a> {
         colours: &[Colour],
         alloc: &super::allocate::Allocation,
     ) {
+        let held: Vec<&Colour> = colours
+            .iter()
+            .enumerate()
+            .filter(|(ci, _)| alloc.end.iter().any(|(k, _)| k == ci))
+            .map(|(_, c)| c)
+            .collect();
+        let main = held
+            .iter()
+            .min_by_key(|c| c.hop)
+            .map(|c| (*c).clone())
+            .or_else(|| colours.first().cloned())
+            .expect("traced funds");
+        // Still held, but the address also held other funds since they arrived (or an
+        // inflow was already an allocation): the amount is an allocation.
+        let mixed_in = held.iter().find_map(|c| c.mixed_at.clone()).or_else(|| {
+            (alloc.end_mixed || alloc.mixed.iter().any(|m| *m)).then(|| main.tx_hash.clone())
+        });
         if let Some(i) = self.keys[key].rest_lead {
             self.leads[i].amount = amount;
             self.leads[i].seed_equivalent = equiv;
+            self.note_mixing(i, mixed_in);
             return;
         }
         if amount == 0 && equiv == 0 {
             return;
         }
-        let main = colours
-            .iter()
-            .enumerate()
-            .filter(|(ci, _)| alloc.end.iter().any(|(k, _)| k == ci))
-            .min_by_key(|(_, c)| c.hop)
-            .map(|(_, c)| c.clone())
-            .or_else(|| colours.first().cloned())
-            .expect("traced funds");
-        // Still held, but the address also held other funds since they arrived (or the
-        // inflow was already an allocation): the amount is an allocation.
-        let mixed_in = main.mixed_at.clone().or_else(|| {
-            (alloc.end_mixed || alloc.mixed.iter().any(|m| *m)).then(|| main.tx_hash.clone())
-        });
         let claim = match &mixed_in {
             None => Claim::Fact,
             Some(m) => Claim::Inference {
@@ -1289,7 +1378,6 @@ impl<'a> AccountTracer<'a> {
     async fn backward(&mut self, key: &Key) {
         if self.keys[key].swap {
             self.backward_swap(key).await;
-            return;
         }
         if self.keys[key].terminal.is_some() {
             self.terminate(key, Terminate::Absorb);
@@ -1299,10 +1387,10 @@ impl<'a> AccountTracer<'a> {
             self.keys.get_mut(key).expect("known").decided = true;
             if let Some(end) = self.classify(key, false).await {
                 // A contract (or service) that paid the traced funds in a swap: traced back
-                // through what the recipient gave for them in the same transaction.
+                // through what the recipient gave for them in the same transaction. What it
+                // paid otherwise ends there.
                 if matches!(end, Terminate::Endpoint { .. }) && self.backward_swap(key).await {
                     self.keys.get_mut(key).expect("known").swap = true;
-                    return;
                 }
                 self.terminate(key, end);
                 return;
@@ -1361,10 +1449,15 @@ impl<'a> AccountTracer<'a> {
                 .expect("known")
                 .emitted
                 .insert(target.pos, (target.amount, target.equiv));
-            let Some(ei) = history.iter().position(|e| {
-                matches!(e.kind, HKind::Out(_))
-                    && same_transfer(&e.pos, &e.tx_hash, &target.pos, &target.tx_hash)
-            }) else {
+            let Some(ei) = find_event(
+                &history,
+                false,
+                &target.tx_hash,
+                &target.pos,
+                target.from.as_ref(),
+                0,
+                &[],
+            ) else {
                 self.unexplained(
                     key,
                     &asset,
@@ -1460,7 +1553,8 @@ impl<'a> AccountTracer<'a> {
     }
 
     /// Backward through a swap: the contract paid the recipient, who gave another asset to
-    /// a contract in the same transaction. Returns false if this is not a swap.
+    /// a contract in the same transaction. Returns whether any traced payment was a swap
+    /// (those are marked as traced back; the others are left to end at the key).
     async fn backward_swap(&mut self, key: &Key) -> bool {
         let asset = self.key_asset(key);
         let targets: Vec<Colour> = self.keys[key].targets.values().cloned().collect();
@@ -1472,7 +1566,6 @@ impl<'a> AccountTracer<'a> {
                 .copied()
                 .unwrap_or_default();
             if target.amount <= done_a && target.equiv <= done_e {
-                handled = true;
                 continue;
             }
             let Some(recipient) = target.from.clone() else {
@@ -1498,8 +1591,8 @@ impl<'a> AccountTracer<'a> {
                 .emitted
                 .insert(target.pos, (target.amount, target.equiv));
             let target = Colour {
-                amount: target.amount - done_a,
-                equiv: target.equiv - done_e,
+                amount: target.amount.saturating_sub(done_a),
+                equiv: target.equiv.saturating_sub(done_e),
                 ..target
             };
             let received: u128 = tx

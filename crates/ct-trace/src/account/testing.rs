@@ -98,6 +98,9 @@ pub struct MemoryAccount {
     failing: HashSet<Address>,
     /// Histories report `tx_index` 0, as token transfer lists do (transaction lookups keep it).
     pub histories_without_tx_index: bool,
+    /// Histories number token transfers by their place among the address's own transfers in
+    /// the transaction (as TronGrid's TRC-20 lists do); transaction lookups keep log indexes.
+    pub histories_with_ordinals: bool,
     /// The chain the source says it serves (default Ethereum; addresses stay as built).
     pub chain: Option<Chain>,
     /// History page size.
@@ -146,6 +149,13 @@ impl MemoryAccount {
     /// Histories leave out where each transaction sits in its block (`tx_index` 0).
     pub fn without_history_tx_index(mut self) -> Self {
         self.histories_without_tx_index = true;
+        self
+    }
+
+    /// Histories number token transfers per address and transaction (0, 1, …), not by log
+    /// index, like TronGrid's TRC-20 lists.
+    pub fn with_history_ordinals(mut self) -> Self {
+        self.histories_with_ordinals = true;
         self
     }
 
@@ -260,9 +270,15 @@ impl AccountProvider for MemoryAccount {
             if !t.success {
                 continue;
             }
+            let mut ordinal = 0;
             for x in &t.transfers {
                 if (&x.from == address || &x.to == address) && x.asset.contract.as_ref() == token {
-                    items.push(Item::T(x.clone()));
+                    let mut x = x.clone();
+                    if self.histories_with_ordinals && x.kind == TransferKind::Token {
+                        x.index = ordinal;
+                        ordinal += 1;
+                    }
+                    items.push(Item::T(x));
                 }
             }
         }
