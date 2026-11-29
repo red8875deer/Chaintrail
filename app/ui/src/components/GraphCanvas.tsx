@@ -241,6 +241,8 @@ function routeAroundNodes(cy: Core) {
     if (lb) {
       c += 20 * bodies.within(lb).filter((b) => !own.includes(b.item)).length;
       c += 20 * placed.within(lb).length;
+      // Nor on the labels of its own two nodes (a short line from a labelled start node).
+      c += 20 * ownLabels.filter((b) => overlaps(lb, b)).length;
     }
     for (let k = 3; k <= 57 && c < limit; k++) {
       const u = k / 60;

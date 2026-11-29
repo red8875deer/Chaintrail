@@ -277,6 +277,79 @@ mod tests {
         assert_eq!(pack.labels().unwrap().len(), 4);
     }
 
+    /// Currencies of account chains, as OFAC writes them (shapes seen in the SDN list of
+    /// 2026-11-23): stablecoins carry no network, so the address format decides the chain.
+    const ACCOUNT_CHAINS: &str = r#"<?xml version="1.0" standalone="yes"?>
+<sdnList>
+  <publshInformation><Publish_Date>11/23/2026</Publish_Date></publshInformation>
+  <sdnEntry>
+    <uid>7</uid><lastName>EXAMPLE EXCHANGE LLC</lastName><sdnType>Entity</sdnType>
+    <programList><program>RUSSIA-EO14024</program></programList>
+    <idList>
+      <id><uid>1</uid><idType>Digital Currency Address - TRX</idType><idNumber>TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t</idNumber></id>
+      <id><uid>2</uid><idType>Digital Currency Address - USDT</idType><idNumber>TUCsTq7TofTCJRRoHk6RvhMoS2mJLm5Yzq</idNumber></id>
+      <id><uid>3</uid><idType>Digital Currency Address - ETH</idType><idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber></id>
+      <id><uid>4</uid><idType>Digital Currency Address - USDT</idType><idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber></id>
+      <id><uid>5</uid><idType>Digital Currency Address - USDC</idType><idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber></id>
+      <id><uid>6</uid><idType>Digital Currency Address - USDT</idType><idNumber>0xfec8a60023265364d066a1212fde3930f6ae8da7</idNumber></id>
+      <id><uid>7</uid><idType>Digital Currency Address - USDC</idType><idNumber>0xb6f5ec1a0a9cd1526536d3f0426c429529471f40</idNumber></id>
+      <id><uid>8</uid><idType>Digital Currency Address - USDT</idType><idNumber>1KUUJPkyDhamZXgpsyXqNGc3x1QPXtdhgz</idNumber></id>
+      <id><uid>9</uid><idType>Digital Currency Address - BSC</idType><idNumber>0x4f47bc496083c727c5fbe3ce9cdf2b0f6496270c</idNumber></id>
+      <id><uid>10</uid><idType>Digital Currency Address - ARB</idType><idNumber>0x4f47bc496083c727c5fbe3ce9cdf2b0f6496270c</idNumber></id>
+      <id><uid>11</uid><idType>Digital Currency Address - ETC</idType><idNumber>0xd882cfc20f52f2599d84b8e8d58c7fb62cfe344b</idNumber></id>
+      <id><uid>12</uid><idType>Digital Currency Address - ETH</idType><idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05a2</idNumber></id>
+      <id><uid>13</uid><idType>Digital Currency Address - TRX</idType><idNumber>0x983a81ca6fb1e441266d2fbcb7d8e530ac2e05a2</idNumber></id>
+    </idList>
+  </sdnEntry>
+</sdnList>"#;
+
+    #[test]
+    fn maps_account_chain_currencies() {
+        let (pack, stats) = pack_from_sdn_xml(ACCOUNT_CHAINS).unwrap();
+        let g = &pack.groups[0];
+        // TRX and USDT on Tron.
+        assert_eq!(
+            g.tron,
+            vec![
+                "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+                "TUCsTq7TofTCJRRoHk6RvhMoS2mJLm5Yzq"
+            ]
+        );
+        // ETH, and USDT/USDC with an Ethereum address, on Ethereum: normalised to lowercase
+        // and listed once even when OFAC names the address under several currencies.
+        assert_eq!(
+            g.ethereum,
+            vec![
+                "0x983a81ca6fb1e441266d2fbcb7d8e530ac2e05a2",
+                "0xfec8a60023265364d066a1212fde3930f6ae8da7",
+                "0xb6f5ec1a0a9cd1526536d3f0426c429529471f40",
+            ]
+        );
+        // USDT on the Omni layer uses Bitcoin addresses.
+        assert_eq!(g.bitcoin, vec!["1KUUJPkyDhamZXgpsyXqNGc3x1QPXtdhgz"]);
+        // Other EVM chains are not put on Ethereum: OFAC listed them for that chain only.
+        assert_eq!(stats.unsupported.get("BSC"), Some(&1));
+        assert_eq!(stats.unsupported.get("ARB"), Some(&1));
+        assert_eq!(stats.unsupported.get("ETC"), Some(&1));
+        // A mixed-case address with a wrong EIP-55 checksum is a typo, not a label.
+        assert_eq!(stats.invalid.len(), 1);
+        assert!(
+            stats.invalid[0].contains("uid 7 ETH"),
+            "{:?}",
+            stats.invalid
+        );
+        // An Ethereum-format address listed under TRX stays on Ethereum, with a note.
+        assert_eq!(stats.reassigned.len(), 1);
+        assert!(
+            g.note
+                .as_deref()
+                .unwrap()
+                .contains("listed under TRX but is a ethereum address")
+        );
+        assert_eq!(stats.addresses, 9);
+        assert_eq!(pack.labels().unwrap().len(), 6);
+    }
+
     #[test]
     fn dates() {
         assert_eq!(us_date_to_iso("1/5/2026").as_deref(), Some("2026-01-05"));

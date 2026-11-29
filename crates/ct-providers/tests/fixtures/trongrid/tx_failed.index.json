@@ -1,0 +1,5 @@
+{
+  "https://api.trongrid.io/wallet/getblock?id_or_num=23241533&detail=false": "tx_failed-002.json",
+  "https://api.trongrid.io/wallet/gettransactionbyid?value=fb01a0f0eee8352a12723a80a379b1a3a452ff000768b71d59f96704791b615f": "tx_failed-000.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=fb01a0f0eee8352a12723a80a379b1a3a452ff000768b71d59f96704791b615f": "tx_failed-001.json"
+}

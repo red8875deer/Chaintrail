@@ -75,6 +75,8 @@ pub enum LeadKind {
     AtRest,
     /// Funds were newly mined (backward traces).
     Mined,
+    /// Funds were destroyed: sent to the zero address (account-chain forward traces).
+    Burned,
     /// Tracing stopped before reaching an endpoint.
     Unexplored { stop: StopReason },
 }

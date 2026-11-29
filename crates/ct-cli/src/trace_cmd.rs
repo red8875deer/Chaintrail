@@ -106,6 +106,7 @@ fn render_lead(out: &mut String, n: usize, l: &Lead, seed_amount: u64) -> Result
         LeadKind::Endpoint => "endpoint",
         LeadKind::AtRest => "at rest",
         LeadKind::Mined => "mined",
+        LeadKind::Burned => "burned",
         LeadKind::Unexplored { .. } => "unexplored",
     };
     let basis = match &l.claim {

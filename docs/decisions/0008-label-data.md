@@ -29,3 +29,20 @@ and must never present a label as more certain than its source.
   wallets; behavioural detection ("likely service") covers the gap, and same-wallet naming
   extends each known address to the transactions it appears in.
 - `data/labels/SOURCES.md` documents what was imported and what was rejected, and why.
+
+## Addendum (2026-11-29): Ethereum and Tron
+- **Official contract lists** (DEX routers, bridges, mixer pools) are taken from the
+  protocol's documentation (published for integrators to use, with or without a licence
+  file) or a permissively licensed official repository. Only addresses and contract names
+  are used (facts). Where an address list exists only in a repository under a licence that
+  restricts use (BUSL), it is not imported; GPL/LGPL text is used only when it is the
+  project's own documentation site and no permissive source exists. Each pack names what it
+  was read from and its licence, and links to that file at the commit read.
+- **Ledger-derived labels** (e.g. the owner of a token contract, which receives issuance)
+  are allowed at high confidence, with the block or date read; `--check-chain` re-reads them.
+- **Chain check before import:** every address of an official contract list must have code on
+  its chain; GraphSense entries without activity on the chain they are labelled for (another
+  EVM chain, a testnet) are skipped, with the reason in `SOURCES.md`.
+- **Token issuers** (category `token_issuer`, an endpoint): e.g. the USDT contract owner,
+  where issued tokens start and redeemed tokens end. A freeze by an issuer (USDT blacklist)
+  says nothing about the owner of the frozen address and is not imported as a label.

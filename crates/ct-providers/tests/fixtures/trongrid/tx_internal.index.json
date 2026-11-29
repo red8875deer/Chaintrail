@@ -1,0 +1,6 @@
+{
+  "https://api.trongrid.io/v1/trc20/info?contract_list=TGbu32VEGpS4kDmjrmn5ZZJgUyHQiaweoq": "tx_internal-003.json",
+  "https://api.trongrid.io/wallet/getblock?id_or_num=23241512&detail=false": "tx_internal-002.json",
+  "https://api.trongrid.io/wallet/gettransactionbyid?value=1d7e3bf1c6c2d7a3dd28f53bff1eed2d622e69b012942dc28c32ac439dd88757": "tx_internal-000.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=1d7e3bf1c6c2d7a3dd28f53bff1eed2d622e69b012942dc28c32ac439dd88757": "tx_internal-001.json"
+}

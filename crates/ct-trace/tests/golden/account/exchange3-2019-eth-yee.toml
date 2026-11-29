@@ -1,0 +1,27 @@
+[case]
+id = "exchange3-2019-eth-yee"
+title = "Exchange 3 hack (July 2019): stolen YEE tokens through Defendant Property 5 to an exchange account (Ethereum)"
+document = "Verified complaint for forfeiture in rem, United States v. 280 Virtual Currency Accounts, No. 1:20-cv-02396 (D.D.C.), ¶ 35 and Attachment A: https://www.justice.gov/opa/press-release/file/1310421/dl"
+quote = """¶35: "The 4,342,294.43 Yee ("YEE") … stolen from Exchange 3 … were all traced to an intermediary \
+address starting with 0x1016 ("Defendant Property 5") before being deposited to an account \
+("Defendant Property 6") at a virtual currency exchange ("Exchange 6") on or about July 2, 2019 at \
+10:29\""""
+status = """Verified against the complaint and the chain (2026-11-28): DP5 = 0x1016b783… and DP6 = \
+0x46705dff… are in Attachment A; the YEE moved from Exchange 3's wallet to DP5 on 1 July and from \
+DP5 to DP6 on 2 July at 10:29:14 UTC; DP5 held nothing else, so the amount is a fact. DP6 is a busy \
+exchange wallet (endpoint)."""
+recording = "exchange3-2019-eth-yee.json"
+
+[trace]
+chain = "ethereum"
+direction = "forward"
+tx = "0x2c9c7ed09163ef24d5b54c305ca0383640ca68648867984bf93b627ac4cf6797"
+to = "0x1016b7835d409692e02ed2035e053fbfb4602982"
+token = "0x922105fad8153f516bcfb829f56dc097a0e1d705"
+max_hops = 2
+max_addresses = 10
+
+[[expect]]
+address = "0x46705dfff24256421a05d056c29e81bdc09723b8"
+min_units = "4342294000000000000000000"
+why = "¶35: 4,342,294.43 YEE deposited to Defendant Property 6 at Exchange 6"

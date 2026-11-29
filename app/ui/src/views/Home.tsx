@@ -1,7 +1,66 @@
-import { href } from "../lib/route";
+import { useEffect, useState } from "react";
+import { isMock } from "../api/client";
+import type { AccountTxView } from "../api/types";
+import { type AccountTraceParams, type Route, href } from "../lib/route";
+
+/** Demo mode only: Ethereum and Tron pages on made-up data (fixtures/synthetic-*.json). */
+function useAccountDemos(): { title: string; text: string; route: Route }[] {
+  const [demos, setDemos] = useState<{ title: string; text: string; route: Route }[]>([]);
+  useEffect(() => {
+    if (!isMock) return;
+    void Promise.all([
+      import("../../fixtures/synthetic-eth_tx_payment.json"),
+      import("../../fixtures/synthetic-eth_tx_swap.json"),
+      import("../../fixtures/synthetic-tron_tx_payment.json"),
+    ]).then(([pay, swap, tron]) => {
+      const p = pay.default as unknown as AccountTxView;
+      const t = tron.default as unknown as AccountTxView;
+      const seed = (tx: AccountTxView, direction: "forward" | "backward"): Route => ({
+        page: "atrace",
+        chain: tx.chain,
+        params: {
+          chain: tx.chain,
+          hash: tx.hash,
+          to: tx.transfers[0]!.to,
+          token: tx.transfers[0]!.asset.contract ?? undefined,
+          direction,
+          run: true,
+        },
+      });
+      setDemos([
+        {
+          title: "Ethereum: a USDT payment followed onward",
+          text: "Through a mixed wallet, a DEX swap into ETH, a deposit address, a contract and a busy wallet.",
+          route: seed(p, "forward"),
+        },
+        {
+          title: "Ethereum: where the payer's USDT came from",
+          text: "Back through a swap (ETH given for USDT) to an exchange, and a credit without a transfer.",
+          route: seed(p, "backward"),
+        },
+        {
+          title: "Ethereum: a swap transaction",
+          text: "Every transfer in it, with trace actions per transfer.",
+          route: { page: "atx", chain: "ethereum", hash: (swap.default as unknown as AccountTxView).hash },
+        },
+        {
+          title: "Tron: a USDT (TRC-20) payment followed onward",
+          text: "To a labelled exchange and a deposit address that sweeps to a busy wallet.",
+          route: seed(t, "forward"),
+        },
+        {
+          title: "Tron: where it came from",
+          text: "Back to newly issued USDT.",
+          route: seed(t, "backward"),
+        },
+      ]);
+    });
+  }, []);
+  return demos;
+}
 
 /** Cases documented in US court filings; the traces reproduce them (docs/TRACING.md §7). */
-const EXAMPLES = [
+const BTC_EXAMPLES = [
   {
     title: "Colonial Pipeline ransom, May 2021",
     text: "Follow the ransom to the address the FBI seized 63.7 BTC from (seizure affidavit, ¶¶ 30–33).",
@@ -38,15 +97,73 @@ const EXAMPLES = [
   },
 ];
 
+/** Ethereum and Tron cases from US court filings (docs/TRACING.md §7). */
+const ACCOUNT_EXAMPLES: { title: string; text: string; params: AccountTraceParams }[] = [
+  {
+    title: "Exchange 10 hack, September 2019 (Ethereum USDT)",
+    text: "Follow 194,591 stolen USDT through Defendant Properties 170 and 171 to an exchange's busy wallet (forfeiture complaint 1:20-cv-02396, ¶¶ 50, 59).",
+    params: {
+      chain: "ethereum",
+      hash: "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b",
+      to: "0x8bb65fb263585d04a139d4213cc6a96637fd1fc5",
+      token: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+      direction: "forward",
+      maxHops: 3,
+      maxAddresses: 20,
+      min: "1",
+      run: true,
+    },
+  },
+  {
+    title: "al-Qassam Brigades donations, April 2025 (Tron USDT)",
+    text: "Follow 43,700 USDT from Target Property 36 to two Binance deposit addresses, past dust from look-alike addresses (seizure affidavit, ¶ 76).",
+    params: {
+      chain: "tron",
+      hash: "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23",
+      to: "TL192dbA29m2pyaug7m7gHCurzGbzFnLEx",
+      token: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      direction: "forward",
+      maxHops: 3,
+      maxAddresses: 20,
+      run: true,
+    },
+  },
+  {
+    title: "USDT seized by the SDNY, 2025 (Tron, traced back)",
+    text: "Trace 12.5M USDT in a frozen address back through a pass-through to the “Entity A” address (verified complaint, ¶ 51c). About two minutes the first time.",
+    params: {
+      chain: "tron",
+      hash: "80505904047bb62bcb555ae37dcf70c897661346d36a75c25e1abadcad2d0ec6",
+      to: "TVmYFoST9AGCoxryWJCfMSa6wB2fzkqm2d",
+      token: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      direction: "backward",
+      maxHops: 3,
+      maxAddresses: 20,
+      run: true,
+    },
+  },
+];
+
+const EXAMPLES: { title: string; text: string; route: Route }[] = [
+  ...BTC_EXAMPLES.map((e) => ({ title: e.title, text: e.text, route: { page: "trace", params: e.params } as Route })),
+  ...ACCOUNT_EXAMPLES.map((e) => ({
+    title: e.title,
+    text: e.text,
+    route: { page: "atrace", chain: e.params.chain, params: e.params } as Route,
+  })),
+];
+
 export function Home() {
+  const demos = useAccountDemos();
   return (
     <div className="page">
       <div className="home">
         <header style={{ display: "grid", gap: 14 }}>
           <h1>Where did the money go?</h1>
           <p className="lede">
-            Paste a Bitcoin transaction or address in the search box. ChainTrail follows the funds, stops where
-            they reach an exchange, a mixer or another service, and tells you how sure it is about every step.
+            Paste a Bitcoin, Ethereum or Tron transaction or address in the search box. ChainTrail follows the
+            funds, stops where they reach an exchange, a mixer or another service, and tells you how sure it is about
+            every step.
           </p>
         </header>
 
@@ -83,7 +200,7 @@ export function Home() {
           <h2>Try a documented case</h2>
           <div className="examples">
             {EXAMPLES.map((e) => (
-              <a key={e.title} className="example" href={href({ page: "trace", params: e.params })} style={{ color: "inherit", textDecoration: "none" }}>
+              <a key={e.title} className="example" href={href(e.route)} style={{ color: "inherit", textDecoration: "none" }}>
                 <span style={{ display: "grid", gap: 2 }}>
                   <strong>{e.title}</strong>
                   <span className="muted small">{e.text}</span>
@@ -93,6 +210,27 @@ export function Home() {
             ))}
           </div>
         </section>
+
+        {demos.length > 0 && (
+          <section style={{ display: "grid", gap: 10 }}>
+            <h2>Ethereum and Tron (made-up demo data)</h2>
+            <p className="muted small">
+              These run the real trace engine on invented transactions and labels, to show the pages. They are not real
+              cases.
+            </p>
+            <div className="examples">
+              {demos.map((e) => (
+                <a key={e.title} className="example" href={href(e.route)} style={{ color: "inherit", textDecoration: "none" }}>
+                  <span style={{ display: "grid", gap: 2 }}>
+                    <strong>{e.title}</strong>
+                    <span className="muted small">{e.text}</span>
+                  </span>
+                  <span className="btn">Open</span>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
 
         <p className="muted small">
           Free and open source. Uses public blockchain data; the services you query can see which addresses you

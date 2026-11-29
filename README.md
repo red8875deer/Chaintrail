@@ -5,7 +5,8 @@ Bitcoin, Ethereum and Tron, see where they end up (exchanges, mixers, bridges, D
 protocols, sanctioned wallets), and get a list of leads instead of a wall of wallet IDs.
 
 > Status: early development. Bitcoin tracing with address labels, an interactive graph and a
-> desktop app (Phases 1–3). Ethereum and Tron come next. Not yet ready to rely on for real
+> desktop app (Phases 1–3); Ethereum and Tron tracing, with tokens, swaps and selectable
+> allocation rules (Phase 4, not yet released). Not yet ready to rely on for real
 > investigations: verify every lead.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -25,8 +26,8 @@ protocols, sanctioned wallets), and get a list of leads instead of a wall of wal
 | Chain    | Assets traced                         | Status                         |
 |----------|---------------------------------------|--------------------------------|
 | Bitcoin  | BTC                                   | available (0.1)                |
-| Ethereum | ETH, USDT, USDC (and any ERC-20)      | planned (Phase 4)              |
-| Tron     | TRX, USDT (and any TRC-20)            | planned (Phase 4)              |
+| Ethereum | ETH, USDT, USDC (and any ERC-20)      | Phase 4 (next release)         |
+| Tron     | TRX, USDT (and any TRC-20)            | Phase 4 (next release)         |
 
 Why these: they carry most of the value in fraud, scam and ransomware cases, and each one
 has a free data source. See [docs/decisions](docs/decisions) for the reasoning.
@@ -54,6 +55,10 @@ Only your computer can connect, and the link contains a one-time access token.
 cargo run -p ct-cli -- btc trace f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16 --vout 0
 # Where did the funds of a transaction come from?
 cargo run -p ct-cli -- btc trace <txid> --backward
+# Where did stolen USDT on Ethereum go? (the transfer's hash, its recipient, the token)
+cargo run -p ct-cli -- eth trace 0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b \
+  --to 0x8bb65fb263585d04a139d4213cc6a96637fd1fc5 --token 0xdac17f958d2ee523a2206206994597c13d831ec7
+# Tron works the same way (tron tx | address | trace); --rule fifo|lifo|libr|poison|pro-rata
 # Who owns this address? (sanctions lists, exchanges, mixers, ransomware, ...)
 cargo run -p ct-cli -- labels lookup 1Kr6QSydW9bFQG1mXiPNNu6WpJGmUa9i1g
 # Keep the sanctions list current

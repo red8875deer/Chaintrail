@@ -1,0 +1,8 @@
+{
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b": "accounts-003.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/counters": "accounts-004.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/tabs-counters": "accounts-005.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x7a250d5630b4cf539739df2c5dacb4c659f2488d": "accounts-000.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x7a250d5630b4cf539739df2c5dacb4c659f2488d/counters": "accounts-001.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x7a250d5630b4cf539739df2c5dacb4c659f2488d/tabs-counters": "accounts-002.json"
+}

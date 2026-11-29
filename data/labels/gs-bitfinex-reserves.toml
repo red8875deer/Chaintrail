@@ -49,30 +49,9 @@ ethereum = [
 
 [[group]]
 entity = "Bitfinex"
-note = "bitfinex Ethereum Classic hot wallet"
-ethereum = [
-    "0x618f37d7ff7b140e604172466cd42d1ec35e0544",
-]
-
-[[group]]
-entity = "Bitfinex"
-note = "bitfinex Ethereum Classic cold wallet"
-ethereum = [
-    "0x88037f361891a0b5de3c0c30632fbca7db2d341f",
-]
-
-[[group]]
-entity = "Bitfinex"
 note = "bitfinex Tether USDt (Omni Protocol) hot wallet"
 bitcoin = [
     "1KYiKJEfdJtap9QX2v9BXJMpz2SfU4pgZw",
-]
-
-[[group]]
-entity = "Bitfinex"
-note = "bitfinex Tether USDt (Polygon) hot wallet"
-ethereum = [
-    "0x77134cbc06cb00b66f4c7e623d5fdbf6777635ec",
 ]
 
 [[group]]

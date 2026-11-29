@@ -22,5 +22,6 @@ tracing = "0.1.44"
 workspace = true
 
 [dev-dependencies]
+async-trait = "0.1.92"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

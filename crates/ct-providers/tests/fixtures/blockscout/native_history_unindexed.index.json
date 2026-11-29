@@ -1,0 +1,5 @@
+{
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/internal-transactions?include_zero_value=false": "native_history_unindexed-001.json",
+  "https://eth.blockscout.com/api/v2/addresses/0x5e903981f9c8fce6c2c48214e3c8056de91c291b/transactions?sort=block_number&order=asc&block_number=999999&index=999999&hash=0x0000000000000000000000000000000000000000000000000000000000000000&inserted_at=1970-01-01T00:00:00Z&value=0&fee=0": "native_history_unindexed-000.json",
+  "https://eth.blockscout.com/api?module=account&action=txlistinternal&address=0x5e903981f9c8fce6c2c48214e3c8056de91c291b&startblock=1000000&endblock=3999999&sort=asc&page=1&offset=1": "native_history_unindexed-002.json"
+}

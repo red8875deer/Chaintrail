@@ -12,13 +12,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusView {
     pub version: String,
+    /// The Bitcoin data source.
     pub provider: String,
+    /// The data source of each account chain this build serves (Ethereum, Tron).
+    pub account_sources: Vec<SourceView>,
     pub cache: Option<String>,
     pub labelled_addresses: usize,
     pub packs: usize,
     pub user_labels_dir: Option<String>,
     /// Problems found at startup that the app worked around (a damaged cache or label file).
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceView {
+    pub chain: Chain,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,7 +46,10 @@ pub enum ResolveView {
         supported: bool,
     },
     Transaction {
+        /// Normalised id: Ethereum `0x…`, Bitcoin and Tron 64 hex characters.
         txid: String,
+        /// Bitcoin and Tron ids look alike: the chain where the transaction was found.
+        chain: Chain,
     },
 }
 
@@ -228,4 +240,172 @@ pub struct OfacUpdateView {
     pub reassigned: Vec<String>,
     pub invalid: Vec<String>,
     pub path: String,
+}
+
+// ---- Ethereum and Tron (account chains, ADR-0012) -------------------------------------------
+//
+// Amounts are base units of their asset as decimal strings (wei do not fit a JavaScript
+// number); every asset says its symbol and decimals.
+
+/// An asset as the UI shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AssetView {
+    pub symbol: String,
+    pub decimals: u8,
+    /// Token contract; `None` for the native coin.
+    pub contract: Option<String>,
+}
+
+impl From<&ct_core::Asset> for AssetView {
+    fn from(a: &ct_core::Asset) -> Self {
+        AssetView {
+            symbol: a.symbol.clone(),
+            decimals: a.decimals,
+            contract: a.contract.as_ref().map(ToString::to_string),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountTxRequest {
+    pub chain: Chain,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TransferView {
+    /// Position in the transaction.
+    pub index: u32,
+    pub kind: ct_core::TransferKind,
+    pub from: String,
+    pub to: String,
+    pub from_label: Option<LabelView>,
+    pub to_label: Option<LabelView>,
+    pub asset: AssetView,
+    #[serde(with = "ct_trace::account::report::units")]
+    pub amount: u128,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountTxView {
+    pub chain: Chain,
+    pub hash: String,
+    pub block: Option<ct_core::BlockRef>,
+    pub success: bool,
+    pub from: String,
+    pub to: Option<String>,
+    pub from_label: Option<LabelView>,
+    pub to_label: Option<LabelView>,
+    /// Fee in the native coin's base units.
+    #[serde(with = "ct_trace::account::report::units")]
+    pub fee: u128,
+    pub fee_asset: AssetView,
+    pub method: Option<String>,
+    pub transfers: Vec<TransferView>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountTraceRequest {
+    pub chain: Chain,
+    pub hash: String,
+    /// The recipient whose funds are followed (forward) or traced back (backward).
+    pub to: String,
+    /// Token contract; `None` or empty for the native coin.
+    #[serde(default)]
+    pub token: Option<String>,
+    pub direction: ct_trace::Direction,
+    #[serde(default)]
+    pub max_hops: Option<u32>,
+    /// Most addresses whose history is read.
+    #[serde(default)]
+    pub max_addresses: Option<u32>,
+    /// Most movements read of one address's history.
+    #[serde(default)]
+    pub max_history: Option<u32>,
+    /// Minimum branch in base units of the seed asset (decimal string).
+    #[serde(default)]
+    pub min_units: Option<String>,
+    #[serde(default)]
+    pub rule: Option<ct_trace::account::AllocationRule>,
+    #[serde(default)]
+    pub check_addresses: Option<bool>,
+    /// Continue an earlier trace: follow only this much (base units, decimal string).
+    #[serde(default)]
+    pub share_units: Option<String>,
+    #[serde(default)]
+    pub mixed_in: Option<String>,
+    #[serde(default)]
+    pub continued_from: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountTraceView {
+    pub report: ct_trace::account::AccountTraceReport,
+    pub graph: ct_trace::account::AccountGraphView,
+    pub generated_at: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountAddressRequest {
+    pub chain: Chain,
+    pub address: String,
+    /// Continue from an earlier page (`next` of the previous view).
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountSummaryView {
+    pub is_contract: bool,
+    pub contract_name: Option<String>,
+    pub tx_count: u64,
+    pub token_transfer_count: u64,
+    /// Native balance in base units.
+    #[serde(with = "ct_trace::account::report::units")]
+    pub balance: u128,
+    pub first_seen: Option<u64>,
+    pub last_seen: Option<u64>,
+}
+
+/// One movement of the address, as its activity list shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AddressTransferView {
+    pub tx_hash: String,
+    pub block_height: u64,
+    pub time: u64,
+    /// "in", "out" or "self" (the address paid itself) for this address.
+    pub direction: String,
+    pub counterparty: String,
+    pub counterparty_label: Option<LabelView>,
+    pub kind: ct_core::TransferKind,
+    pub asset: AssetView,
+    #[serde(with = "ct_trace::account::report::units")]
+    pub amount: u128,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountAddressView {
+    pub chain: Chain,
+    pub address: String,
+    pub native: AssetView,
+    pub summary: AccountSummaryView,
+    pub labels: Vec<LabelView>,
+    /// Most recent movements of every asset, newest first.
+    pub transfers: Vec<AddressTransferView>,
+    /// Cursor for older movements; `None` when there are no more.
+    pub next: Option<String>,
+    /// Current token balances (first page only; `None` on later pages). Spam tokens are
+    /// included: look-alikes of known tokens must be flagged where they are shown.
+    pub tokens: Option<Vec<TokenBalanceView>>,
+    /// Why the token balances could not be listed, when they could not.
+    pub tokens_error: Option<String>,
+}
+
+/// One current token balance.
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenBalanceView {
+    pub asset: AssetView,
+    /// Base units (decimal string in JSON).
+    #[serde(with = "ct_trace::account::report::units")]
+    pub amount: u128,
 }
