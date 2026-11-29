@@ -455,9 +455,11 @@ def ex_tornado(src):
     p = "config.js"
     net = section(r.read(p), r"^\s*netId1: \{", r"^\s*netId5: \{")
     out = []
-    for token, body in re.findall(r"'(\w+)': \{\s*'instanceAddress': \{([^}]*)\}", net):
+    # Per token: the pools by denomination, then (after deployedBlockNumber) its symbol.
+    pools = re.findall(r"'\w+': \{\s*'instanceAddress': \{([^}]*)\}[^}]*\}[^}]*?'symbol': '(\w+)'", net)
+    for body, symbol in pools:
         for denom, a in re.findall(r"'([\d.]+)': '(0x\w{40})'", body):
-            out.append(eth("Tornado Cash", f"{token.upper()} {denom} pool", a, r, p))
+            out.append(eth("Tornado Cash", f"{symbol} {denom} pool", a, r, p))
     out.append(eth("Tornado Cash", "Tornado Cash Router (proxy for deposits and withdrawals)",
                    first(r"proxy: '(0x\w{40})'", net), r, p))
     return expect(out, ["ETH 0.1 pool", "ETH 100 pool", "DAI 100000 pool", "Router"])

@@ -130,6 +130,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `cow-protocol` | 2 | 0 | dex | 2026-11-26 | https://docs.cow.fi/cow-protocol/reference/contracts/core | cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi) |
 | `velora` | 5 | 0 | dex | 2026-10-22 | https://velora.xyz/docs/resources/chains-and-contracts | VeloraDEX/docs (MIT) |
 | `sunswap` | 0 | 22 | dex | 2026-09-23 | https://github.com/sun-protocol/smart-exchange-router/blob/main/scripts/config.js | sun-protocol/smart-exchange-router (ISC (package.json)) |
+| `base-bridge` | 4 | 0 | bridge | 2026-11-05 | https://github.com/base/contract-deployments/blob/main/config/mainnet.env | base/contract-deployments (MIT) |
 
 ### Official sources considered and not used
 
