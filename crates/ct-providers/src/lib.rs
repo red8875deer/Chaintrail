@@ -23,6 +23,54 @@ pub use esplora::Esplora;
 pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
 
+/// Minimum gap between requests to each free public account-chain source. Conservative:
+/// eth.blockscout.com allowed 180 REST requests a minute without a key (Nov 2026);
+/// api.trongrid.io and apilist.tronscanapi.com publish no keyless limit.
+pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
+    ("eth.blockscout.com", std::time::Duration::from_millis(400)),
+    ("api.trongrid.io", std::time::Duration::from_millis(500)),
+    (
+        "apilist.tronscanapi.com",
+        std::time::Duration::from_millis(1000),
+    ),
+];
+
+/// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] applied.
+pub fn public_http_config() -> HttpConfig {
+    let mut config = HttpConfig::default();
+    for (host, gap) in PUBLIC_HOST_INTERVALS {
+        config.host_intervals.insert((*host).to_string(), *gap);
+    }
+    config
+}
+
+/// One rate-limited client for every public source; clones share its limits, so pass clones
+/// of one client to every provider of the app.
+pub fn default_http_client() -> Result<HttpClient> {
+    HttpClient::new(public_http_config())
+}
+
+/// Ethereum from eth.blockscout.com (the only keyless source with address history; the
+/// wrapper lets a self-hosted source be added in front).
+pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
+    FallbackAccount::new(vec![Box::new(Blockscout::eth(http))])
+}
+
+/// Tron from api.trongrid.io.
+pub fn tron_provider(http: HttpClient) -> FallbackAccount {
+    FallbackAccount::new(vec![Box::new(TronGrid::mainnet(http))])
+}
+
+/// [`ethereum_provider`] with its own [`default_http_client`].
+pub fn default_ethereum_provider() -> Result<FallbackAccount> {
+    Ok(ethereum_provider(default_http_client()?))
+}
+
+/// [`tron_provider`] with its own [`default_http_client`].
+pub fn default_tron_provider() -> Result<FallbackAccount> {
+    Ok(tron_provider(default_http_client()?))
+}
+
 /// A Bitcoin provider using mempool.space with blockstream.info as fallback,
 /// sharing one rate-limited HTTP client.
 pub fn default_bitcoin_provider() -> Result<FallbackBitcoin> {
@@ -31,4 +79,25 @@ pub fn default_bitcoin_provider() -> Result<FallbackBitcoin> {
         Box::new(Esplora::mempool_space(http.clone())),
         Box::new(Esplora::blockstream(http)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_providers() {
+        let eth = default_ethereum_provider().unwrap();
+        assert_eq!(eth.chain(), ct_core::Chain::Ethereum);
+        assert_eq!(eth.name(), "eth.blockscout.com");
+        let tron = default_tron_provider().unwrap();
+        assert_eq!(tron.chain(), ct_core::Chain::Tron);
+        assert_eq!(tron.name(), "api.trongrid.io");
+        let config = public_http_config();
+        assert_eq!(
+            config.host_intervals["eth.blockscout.com"],
+            std::time::Duration::from_millis(400)
+        );
+        assert!(config.user_agent.starts_with("chaintrail/"));
+    }
 }
