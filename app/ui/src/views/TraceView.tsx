@@ -4,24 +4,11 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { TraceProgress, TraceRequest, TraceView as View } from "../api/types";
 import { startTrace } from "../api/client";
 import { Btc, ErrorBox } from "../components/bits";
-import { DetailsPanel } from "../components/DetailsPanel";
-import { type GraphControls, GraphCanvas, type Selection } from "../components/GraphCanvas";
-import { LeadsPanel } from "../components/LeadsPanel";
-import { Legend } from "../components/Legend";
-import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
+import { TraceBoard, type ViewState, savedViewState } from "../components/TraceBoard";
+import { ChainSwitch } from "../components/account";
+import { partialNotes } from "../lib/export";
 import { toTrace } from "../lib/model";
-import { extractId, formatBtc, formatElapsed, formatInt, looksLikeAddress, parseBtc, shortSeed } from "../lib/format";
-import {
-  buildDisplay,
-  defaultMinShareBp,
-  displayPath,
-  findNodes,
-  isGroupId,
-  leadPath,
-  leadSpine,
-  nodeForLead,
-  routeToNode,
-} from "../lib/graph";
+import { extractId, formatBtc, formatElapsed, formatInt, looksLikeAccountAddress, looksLikeAddress, parseBtc, shortSeed } from "../lib/format";
 import {
   DEFAULT_MAX_HOPS,
   DEFAULT_MAX_TXS,
@@ -35,21 +22,6 @@ import {
 /** Traces opened in this window, newest last: Back and Forward reopen them at once. */
 const recent = new Map<string, View>();
 const RECENT_MAX = 6;
-
-/** What the investigator had on screen for a trace, kept in its history entry. */
-interface ViewState {
-  lead: number | null;
-  hideBp: number;
-  simplify: boolean;
-  expanded: string[];
-}
-
-function savedViewState(): ViewState | null {
-  return (history.state as { ui?: ViewState } | null)?.ui ?? null;
-}
-
-/** Graphs with more addresses than this show "Arranging…" before a redraw. */
-const BIG_VIEW = 300;
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -116,6 +88,9 @@ function fromParams(p: TraceParams | null): FormState {
 function toRequest(f: FormState): TraceRequest | string {
   // Explorer links are accepted: the transaction id is taken from them.
   const txid = extractId(f.txid);
+  if (/^0[xX][0-9a-fA-F]{64}$/.test(txid)) return "That is an Ethereum transaction hash: choose Ethereum above.";
+  if (looksLikeAccountAddress(txid) || looksLikeAccountAddress(f.to))
+    return "That is an Ethereum or Tron address: choose the chain above, then trace one of its transactions.";
   if (!/^[0-9a-fA-F]{64}$/.test(txid))
     return looksLikeAddress(txid)
       ? "That is an address, not a transaction id. Look it up with the search at the top to see its transactions, then trace one of them (or put the address in “or paid to address”)."
@@ -162,56 +137,12 @@ export function TraceView({ params }: { params: TraceParams | null }) {
   const [progress, setProgress] = useState<TraceProgress | null>(null);
   /** The budget of the trace running now, for the progress line. */
   const [runningTxs, setRunningTxs] = useState(DEFAULT_MAX_TXS);
-  /** Where the last export went ("Saved to …"). */
-  const [saved, setSaved] = useState("");
-  /** The details of the selection take the whole side panel (the list is hidden). */
-  const [detailsFull, setDetailsFull] = useState(false);
   const [started, setStarted] = useState(0);
   const [now, setNow] = useState(0);
-  const [selectedLead, setSelectedLead] = useState<number | null>(null);
-  const [selection, setSelection] = useState<Selection>(null);
-  const [hideBp, setHideBp] = useState(0);
-  // The slider moves freely; the graph follows once it settles (each change re-lays out).
-  const [sliderBp, setSliderBp] = useState(0);
-  // Redrawing a big graph blocks the page for a moment: say so first, then do it.
-  const [busy, setBusy] = useState(false);
-  const bigRef = useRef(false);
-  bigRef.current = (view?.graph.nodes.length ?? 0) > BIG_VIEW;
-  const heavy = useCallback((apply: () => void) => {
-    if (!bigRef.current) return apply();
-    setBusy(true);
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        apply();
-        setBusy(false);
-      }, 0),
-    );
-  }, []);
-  useEffect(() => setSliderBp(hideBp), [hideBp]);
-  useEffect(() => {
-    if (sliderBp === hideBp) return;
-    const t = setTimeout(() => heavy(() => setHideBp(sliderBp)), 250);
-    return () => clearTimeout(t);
-  }, [sliderBp, hideBp, heavy]);
-  const [simplify, setSimplify] = useState(true);
-  /** The checkbox follows the click at once; the graph follows `simplify`. */
-  const [simplifyBox, setSimplifyBox] = useState(true);
-  useEffect(() => setSimplifyBox(simplify), [simplify]);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [noteClosed, setNoteClosed] = useState(false);
-  /** Nodes to bring into view after the graph changes (e.g. an opened group). */
-  const [viewTarget, setViewTarget] = useState<{ ids: string[] } | null>(null);
-  /** Nodes found with "Find in graph", drawn with their route from the start. */
-  const [found, setFound] = useState<{ nodes: ReadonlySet<string>; edges: ReadonlySet<string> }>({
-    nodes: new Set(),
-    edges: new Set(),
-  });
-  const [findText, setFindText] = useState("");
+  /** What was on screen for the trace being shown, when it is reopened (Back, reload). */
+  const [restore, setRestore] = useState<ViewState | null>(null);
   /** Said to screen readers when a trace finishes or fails. */
   const [announce, setAnnounce] = useState("");
-  const [findNote, setFindNote] = useState("");
-  const findIndex = useRef<{ q: string; i: number }>({ q: "", i: 0 });
-  const controls = useRef<GraphControls | null>(null);
   const runId = useRef(0);
 
   /** `fresh`: asked for with the Trace button, so never answered from this window's memory. */
@@ -255,11 +186,8 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     // Old results never stay on screen under a new request (it may fail).
     setView(null);
     setProgress(null);
-    setSelectedLead(null);
-    setSelection(null);
     setStarted(Date.now());
     setRunningTxs(req.max_txs ?? DEFAULT_MAX_TXS);
-    setSaved("");
     // A trace still running from before is stopped: its result would be thrown away.
     stopRef.current?.();
     stopRef.current = null;
@@ -279,28 +207,12 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       // reopening: Back or reload traces it again.
       if (partialNotes(v).length === 0) recent.set(key, v);
       if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value!);
+      setRestore(restore);
       setView(v);
-      setNoteClosed(false);
-      setViewTarget(null);
-      setFound({ nodes: new Set(), edges: new Set() });
-      setFindNote("");
       const ends = v.report.leads.filter((l) => l.kind.kind === "endpoint").length;
       setAnnounce(
         `Trace ${stopped ? "stopped" : "finished"}: ${v.report.leads.length} leads, ${ends} endpoint${ends === 1 ? "" : "s"}. Results are in the panel after the graph.`,
       );
-      if (restore) {
-        setHideBp(restore.hideBp);
-        setSimplify(restore.simplify);
-        setExpanded(new Set(restore.expanded));
-        setSelectedLead(restore.lead !== null && restore.lead < v.report.leads.length ? restore.lead : null);
-      } else {
-        setHideBp(defaultMinShareBp(v));
-        setSimplify(true);
-        setExpanded(new Set());
-        // Show the strongest result at once: the largest endpoint, else the largest branch.
-        const first = v.report.leads.findIndex((l) => l.kind.kind !== "unexplored");
-        setSelectedLead(first >= 0 ? first : v.report.leads.length > 0 ? 0 : null);
-      }
     } catch (e) {
       if (id === runId.current) {
         setError(e);
@@ -345,16 +257,6 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     return () => clearInterval(t);
   }, [running]);
 
-  // Keep what is on screen in this trace's history entry, for Back and Forward.
-  useEffect(() => {
-    if (!view || running) return;
-    const t = setTimeout(() => {
-      const ui: ViewState = { lead: selectedLead, hideBp, simplify, expanded: [...expanded] };
-      history.replaceState({ ...((history.state as object | null) ?? {}), ui }, "", window.location.href);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [view, running, selectedLead, hideBp, simplify, expanded]);
-
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void run(form, true);
@@ -377,135 +279,19 @@ export function TraceView({ params }: { params: TraceParams | null }) {
     });
   };
   const custom = customLimits(form);
-  const partial = view ? partialNotes(view) : [];
+  const trace = useMemo(() => (view ? toTrace(view) : null), [view]);
   const trail = form.from ? form.from.split(" > ") : [];
   const firstTrace = trail.length > 1 ? paramsForSeed(trail[0]!, form.direction) : null;
   const elapsed = (now - started) / 1000;
   const pace =
     progress && elapsed >= 5 && progress.txs_examined >= 5 ? progress.txs_examined / elapsed : null;
   const left = pace && progress ? Math.max(0, runningTxs - progress.txs_examined) / pace : null;
-  const exporting = (p: Promise<string> | null) => {
-    if (!p) {
-      setSaved("There is no graph to save at the current setting.");
-      return;
-    }
-    setSaved("Saving…");
-    p.then(setSaved, (e: unknown) => setSaved(`Not saved: ${e instanceof Error ? e.message : String(e)}`));
-  };
-
-  // What is drawn: small flows hidden, small branches grouped. The main route to every lead
-  // selected so far is revealed and stays revealed, so selecting leads does not reshuffle
-  // the graph (it only changes when a route that was hidden has to be drawn).
-  const reportPath = useMemo(
-    () => (view && selectedLead !== null ? leadPath(view, selectedLead) : null),
-    [view, selectedLead],
-  );
-  const revealedRef = useRef<{ view: View | null; nodes: Set<string>; edges: Set<string> }>({
-    view: null,
-    nodes: new Set(),
-    edges: new Set(),
-  });
-  const revealed = useMemo(() => {
-    let r = revealedRef.current;
-    if (r.view !== view) r = { view, nodes: new Set(), edges: new Set() };
-    if (view && selectedLead !== null) {
-      const s = leadSpine(view, selectedLead);
-      const missing = [...s.nodes].some((n) => !r.nodes.has(n)) || [...s.edges].some((e) => !r.edges.has(e));
-      if (missing) r = { view, nodes: new Set([...r.nodes, ...s.nodes]), edges: new Set([...r.edges, ...s.edges]) };
-    }
-    revealedRef.current = r;
-    return r;
-  }, [view, selectedLead]);
-  const display = useMemo(
-    () =>
-      view
-        ? buildDisplay(view, {
-            minShareBp: hideBp,
-            simplify,
-            expanded,
-            keep: found.nodes.size ? new Set([...revealed.nodes, ...found.nodes]) : revealed.nodes,
-            keepEdges: found.edges.size ? new Set([...revealed.edges, ...found.edges]) : revealed.edges,
-          })
-        : null,
-    [view, hideBp, simplify, expanded, revealed, found],
-  );
-  const path = useMemo(() => (display && reportPath ? displayPath(display, reportPath) : null), [display, reportPath]);
-  const focusId = useMemo(() => {
-    if (!view || !display || selectedLead === null) return null;
-    const n = nodeForLead(view, selectedLead);
-    return n ? (display.nodeOf.get(n.id) ?? null) : null;
-  }, [view, display, selectedLead]);
-  const expand = (id: string) => {
-    const g = display?.groups.get(id);
-    setExpanded((cur) => new Set([...cur, id]));
-    setSelection(null);
-    if (g) setViewTarget({ ids: g.members });
-  };
-
-  // Find an address or transaction in this trace: draw it with its route and select it.
-  // Enter again moves to the next match.
-  const find = () => {
-    if (!view) return;
-    const q = findText.trim();
-    const matches = findNodes(view, q);
-    if (matches.length === 0) {
-      setFindNote(q.length < 4 ? "Type at least 4 characters." : "Not in this trace.");
-      return;
-    }
-    const i = findIndex.current.q === q ? (findIndex.current.i + 1) % matches.length : 0;
-    findIndex.current = { q, i };
-    const n = matches[i]!;
-    const route = routeToNode(view, n.id);
-    const next = { nodes: new Set([...found.nodes, ...route.nodes]), edges: new Set([...found.edges, ...route.edges]) };
-    // Open any group or run of addresses that still stands in for it.
-    const open = new Set(expanded);
-    for (let k = 0; k < 4; k++) {
-      const d = buildDisplay(view, {
-        minShareBp: hideBp,
-        simplify,
-        expanded: open,
-        keep: new Set([...revealed.nodes, ...next.nodes]),
-        keepEdges: new Set([...revealed.edges, ...next.edges]),
-      });
-      const at = d.nodeOf.get(n.id);
-      if (!at || !isGroupId(at)) break;
-      open.add(at);
-    }
-    if (open.size !== expanded.size) setExpanded(open);
-    setFound(next);
-    setSelection({ type: "node", id: n.id });
-    setViewTarget({ ids: [n.id] });
-    setFindNote(matches.length > 1 ? `${i + 1} of ${matches.length}: Enter for the next` : "");
-  };
-
-  // Back to where the trace starts.
-  const goToStart = () => {
-    if (!view || !display) return;
-    const seed = view.graph.nodes.find((n) => n.seed);
-    const id = seed ? (display.nodeOf.get(seed.id) ?? seed.id) : null;
-    if (!id) return;
-    setSelection({ type: "node", id });
-    controls.current?.focus(id);
-  };
-
   // Many small branches were not followed: trace again with a tenth of the minimum.
   const lowerMinimum = () => {
     if (!view) return;
     const min = Math.max(1, Math.floor(view.report.min_amount / 10));
     const current = parseRoute(window.location.hash);
     void run({ ...fromParams(current.page === "trace" ? current.params : null), minBtc: formatBtc(min, 8) });
-  };
-
-  // Selecting never toggles off (arrow keys and clicks stay predictable); selecting the
-  // chosen lead again brings it back into view. Close or Esc clears it.
-  const selectLead = (i: number) => {
-    if (i === selectedLead && view && display) {
-      const n = nodeForLead(view, i);
-      const id = n ? display.nodeOf.get(n.id) : undefined;
-      if (id) setViewTarget({ ids: [id] });
-    }
-    setSelectedLead(i);
-    setSelection(null);
   };
 
   return (
@@ -521,6 +307,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
         {announce}
       </p>
       <form className="trace-form" onSubmit={submit} aria-label="Trace settings">
+        <ChainSwitch chain="bitcoin" />
         <label className="field">
           <span>Transaction id</span>
           <input
@@ -641,260 +428,51 @@ export function TraceView({ params }: { params: TraceParams | null }) {
         )}
       </form>
 
-      <div className="board">
-        <div className="canvas-wrap">
-          {view && !running && (
-            <>
-              {partial.length > 0 && (
-                <div className="partial-banner" role="alert">
-                  {partial.map((t) => (
-                    <p key={t}>{t}</p>
-                  ))}
-                </div>
-              )}
-              {display && !noteClosed && (display.hidden > 0 || display.unlinked > 0 || display.groups.size > 0) && (
-                <div className="view-note" role="status">
-                  <p>
-                    Showing {formatInt(display.shown)} of {formatInt(display.total)} addresses
-                    {display.total - display.shown - display.hidden - display.unlinked > 0 &&
-                      ` (and ${formatInt(display.total - display.shown - display.hidden - display.unlinked)} more inside groups and runs)`}
-                    {display.hidden > 0 &&
-                      `; ${formatInt(display.hidden)} with smaller flows ${display.hidden === 1 ? "is" : "are"} hidden (slider below)`}
-                    {display.unlinked > 0 && `; ${formatInt(display.unlinked)} not linked to the start`}.
-                    {display.groups.size > 0 && " Groups and runs of addresses open on click."} Every lead is listed with the results.
-                  </p>
-                  <button type="button" className="note-close" aria-label="Close this note" onClick={() => setNoteClosed(true)}>
-                    ×
-                  </button>
-                </div>
-              )}
-              <div className="canvas-stage">
-              {display && (
-                <GraphCanvas
-                  display={display}
-                  path={path}
-                  focusId={focusId}
-                  viewTarget={viewTarget}
-                  selected={selection}
-                  onSelect={(s) => {
-                    setSelection(s);
-                    if (s?.type === "node" && !isGroupId(s.id)) {
-                      const n = view.graph.nodes.find((x) => x.id === s.id);
-                      // Keep the chosen lead if it ends here too (several can share an address).
-                      setSelectedLead((cur) =>
-                        n?.lead ? (cur !== null && n.lead.others.includes(cur) ? cur : n.lead.index) : null,
-                      );
-                    }
-                  }}
-                  controls={controls}
-                  busy={busy}
-                  onOpen={expand}
-                />
-              )}
-              <Legend view={view} />
-              </div>
-              <div className="canvas-tools" role="toolbar" aria-label="Graph tools">
-                <label title="Hide flows smaller than this share of the traced amount">
-                  Hide flows under {(sliderBp / 100).toFixed(sliderBp % 100 ? 1 : 0)}%
-                  <input
-                    type="range"
-                    min={0}
-                    max={1000}
-                    step={10}
-                    value={sliderBp}
-                    aria-valuetext={`${(sliderBp / 100).toFixed(sliderBp % 100 ? 1 : 0)} percent of the traced amount`}
-                    onChange={(e) => setSliderBp(Number(e.target.value))}
-                  />
-                </label>
-                <label title="Group many small branches and collapse long runs of plain addresses">
-                  <input
-                    type="checkbox"
-                    checked={simplifyBox}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      setSimplifyBox(on);
-                      heavy(() => setSimplify(on));
-                    }}
-                  />
-                  Group small branches
-                </label>
-                <form
-                  className="find"
-                  role="search"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    find();
-                  }}
-                >
-                  <input
-                    aria-label="Find an address or transaction in this graph"
-                    placeholder="Find address or tx"
-                    value={findText}
-                    onChange={(e) => {
-                      setFindText(e.target.value);
-                      setFindNote("");
-                    }}
-                    spellCheck={false}
-                  />
-                  {findNote && (
-                    <span className="small muted" role="status">
-                      {findNote}
-                    </span>
-                  )}
-                </form>
-                <button type="button" className="btn subtle" onClick={goToStart} title="Show where the trace starts">
-                  Start
-                </button>
-                <button type="button" className="btn subtle" onClick={() => controls.current?.fit()}>
-                  Fit
-                </button>
-                <button
-                  type="button"
-                  className="btn subtle"
-                  title="Undo any nodes you dragged and lay the graph out again"
-                  onClick={() => controls.current?.relayout()}
-                >
-                  Reset layout
-                </button>
-              </div>
-            </>
-          )}
-          {!view && !running && (
-            <div className="canvas-empty">
-              <div>
-                <h2>Follow a payment</h2>
-                <p>
-                  Enter a transaction id above. To follow one payment, add the output number or the address it paid.
-                  ChainTrail follows the money until it reaches an exchange, a mixer or another service, or until the
-                  limits you set.
-                </p>
-                <ErrorBox error={error} />
-              </div>
-            </div>
-          )}
-          {view && !running && display && display.elements.length === 0 && (
-            <div className="canvas-empty" role="status">
+      <TraceBoard
+        trace={trace}
+        running={running}
+        error={error}
+        restore={restore}
+        onLowerMinimum={running ? undefined : lowerMinimum}
+        canvasEmpty={
+          <div className="canvas-empty">
+            <div>
+              <h2>Follow a payment</h2>
               <p>
-                Nothing to draw at this setting: every flow is smaller than the “Hide flows under” share. Move the slider
-                left to show them.
+                Enter a transaction id above. To follow one payment, add the output number or the address it paid.
+                ChainTrail follows the money until it reaches an exchange, a mixer or another service, or until the
+                limits you set.
               </p>
+              <ErrorBox error={error} />
             </div>
-          )}
-          {running && (
-            <div className="canvas-empty">
-              <div className="progress" role="status" aria-live="polite">
-                <div className="track" />
-                <strong>Following the funds… {formatElapsed(now - started)}</strong>
-                <span className="muted small">
-                  {progress
-                    ? `${plural(progress.txs_examined, "transaction")} examined (budget ${formatInt(runningTxs)}; peel-chain steps are extra), ${plural(progress.pending, "branch", "branches")} queued, ${plural(progress.leads, "lead")} so far`
-                    : "Starting… Transactions are kept on this computer once fetched, so repeat traces are much faster."}
-                </span>
-                {pace !== null && (
-                  <span className="muted small">
-                    {pace.toFixed(1)} transactions a second
-                    {left !== null && left > 0
-                      ? `; at most about ${formatElapsed(left * 1000)} left at this pace (it often ends sooner)`
-                      : ""}
-                    .
-                  </span>
-                )}
-                <button type="button" className="btn" onClick={() => stopRef.current?.()} disabled={!stopRef.current}>
-                  Stop and show what was found
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <aside className={`side${detailsFull ? " details-full" : ""}`} aria-label="Results">
-          {/* The selection's details and the list scroll separately: nothing is drawn under
-              the details, and the details can take the whole panel. */}
-          {view && !running && (
-            <div className="side-details">
-              <button
-                type="button"
-                className="linklike small details-size"
-                aria-pressed={detailsFull}
-                onClick={() => setDetailsFull((f) => !f)}
-              >
-                {detailsFull ? "Show the list of leads again" : "Details at full height"}
-              </button>
-              <DetailsPanel
-                trace={toTrace(view)}
-                display={display}
-                onExpand={expand}
-                selection={selection}
-                selectedLead={selection ? null : selectedLead}
-                onClose={() => {
-                  setSelection(null);
-                  setSelectedLead(null);
-                  setDetailsFull(false);
-                  // Keep keyboard users in place: back to the graph.
-                  document.querySelector<HTMLElement>(".canvas")?.focus();
-                }}
-              />
-            </div>
-          )}
-          <div className="side-scroll" tabIndex={-1}>
-            {view && !running ? (
-              <>
-                {error ? <ErrorBox error={error} /> : null}
-                {partial.length > 0 && (
-                  <div className="partial-banner" role="note">
-                    {partial.map((t) => (
-                      <p key={t}>{t}</p>
-                    ))}
-                  </div>
-                )}
-                <LeadsPanel
-                  trace={toTrace(view)}
-                  selectedLead={selectedLead}
-                  onSelectLead={selectLead}
-                  onGoToStart={goToStart}
-                  onClearLead={() => {
-                    setSelectedLead(null);
-                    setSelection(null);
-                  }}
-                  onLowerMinimum={running || view.report.min_amount <= 1 ? undefined : lowerMinimum}
-                />
-                <div className="callout">
-                  Leads are leads, not proof. Anything inferred or taken from a label is marked as such; check it
-                  before acting on it.
-                </div>
-                <div className="actions">
-                  <button type="button" className="btn" onClick={() => exporting(exportJson(view))}>
-                    Save report (JSON)
-                  </button>
-                  <button type="button" className="btn" onClick={() => exporting(exportCsv(view))}>
-                    Save leads (CSV)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      const png = controls.current?.png() ?? "";
-                      const note = display
-                        ? `Drawn: ${display.shown} of ${display.total} addresses${display.hidden > 0 ? `; ${display.hidden} with flows under ${(hideBp / 100).toFixed(hideBp % 100 ? 1 : 0)}% of the traced amount hidden` : ""}${display.groups.size > 0 ? "; smaller branches grouped and runs of addresses collapsed" : ""}. Amounts on lines are BTC. Every lead is in the CSV and JSON exports.`
-                        : "";
-                      exporting(exportPng(view, png, note));
-                    }}
-                  >
-                    Save graph (PNG)
-                  </button>
-                </div>
-                {saved && (
-                  <p className="small saved-note" role="status">
-                    {saved}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="muted small">Results appear here: where the funds went, how much, and how sure we are.</p>
-            )}
           </div>
-        </aside>
-      </div>
+        }
+        canvasRunning={
+          <div className="canvas-empty">
+            <div className="progress" role="status" aria-live="polite">
+              <div className="track" />
+              <strong>Following the funds… {formatElapsed(now - started)}</strong>
+              <span className="muted small">
+                {progress
+                  ? `${plural(progress.txs_examined, "transaction")} examined (budget ${formatInt(runningTxs)}; peel-chain steps are extra), ${plural(progress.pending, "branch", "branches")} queued, ${plural(progress.leads, "lead")} so far`
+                  : "Starting… Transactions are kept on this computer once fetched, so repeat traces are much faster."}
+              </span>
+              {pace !== null && (
+                <span className="muted small">
+                  {pace.toFixed(1)} transactions a second
+                  {left !== null && left > 0
+                    ? `; at most about ${formatElapsed(left * 1000)} left at this pace (it often ends sooner)`
+                    : ""}
+                  .
+                </span>
+              )}
+              <button type="button" className="btn" onClick={() => stopRef.current?.()} disabled={!stopRef.current}>
+                Stop and show what was found
+              </button>
+            </div>
+          </div>
+        }
+      />
     </div>
   );
 }

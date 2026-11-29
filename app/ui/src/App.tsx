@@ -4,6 +4,7 @@ import type { StatusView } from "./api/types";
 import { ErrorBox } from "./components/bits";
 import { extractId, formatInt } from "./lib/format";
 import { go, href, useRoute } from "./lib/route";
+import { AccountTraceView } from "./views/AccountTraceView";
 import { AccountTxView } from "./views/AccountTxView";
 import { AddressView } from "./views/AddressView";
 import { Home } from "./views/Home";
@@ -74,8 +75,10 @@ export function App() {
     case "atx":
       page = <AccountTxView key={`${route.chain}:${route.hash}`} chain={route.chain} hash={route.hash} />;
       break;
-    case "aaddress":
     case "atrace":
+      page = <AccountTraceView key={route.chain} chain={route.chain} params={route.params} />;
+      break;
+    case "aaddress":
       page = (
         <div className="page">
           <div className="page-inner">

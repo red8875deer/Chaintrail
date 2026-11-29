@@ -1,7 +1,7 @@
 // Building blocks for Ethereum and Tron pages: addresses with their labels, assets with what
 // is known about their contract, transfer kinds.
 
-import type { AccountChain, AssetView, LabelView, TransferKind } from "../api/types";
+import type { AccountChain, AssetView, Chain, LabelView, TransferKind } from "../api/types";
 import { knownToken, NATIVE, tokenStatus } from "../lib/assets";
 import { shortId } from "../lib/format";
 import { href } from "../lib/route";
@@ -97,4 +97,25 @@ export function transferKindHelp(chain: AccountChain, kind: TransferKind): strin
     case "token":
       return `A token transfer recorded by the token contract (${chain === "tron" ? "TRC-20" : "ERC-20"} Transfer event).`;
   }
+}
+
+/** Which chain the trace form is for: links, so the choice is in the address. */
+export function ChainSwitch({ chain }: { chain: Chain }) {
+  const items: [Chain, string, string][] = [
+    ["bitcoin", "Bitcoin", href({ page: "trace", params: null })],
+    ["ethereum", "Ethereum", href({ page: "atrace", chain: "ethereum", params: null })],
+    ["tron", "Tron", href({ page: "atrace", chain: "tron", params: null })],
+  ];
+  return (
+    <div className="field">
+      <span>Chain</span>
+      <nav className="segmented" aria-label="Chain">
+        {items.map(([c, name, link]) => (
+          <a key={c} href={link} aria-current={c === chain ? "page" : undefined}>
+            {name}
+          </a>
+        ))}
+      </nav>
+    </div>
+  );
 }

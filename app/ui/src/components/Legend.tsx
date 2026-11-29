@@ -1,7 +1,7 @@
 // Graph legend: shape + colour per meaning, and how edges are drawn.
 
-import type { TraceView } from "../api/types";
 import { NODE_SHAPES } from "../lib/graph";
+import type { Trace } from "../lib/model";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "../lib/meaning";
 
 function points(n: number, r: number, rot = -Math.PI / 2): string {
@@ -41,6 +41,9 @@ export function ShapeIcon({ k }: { k: NodeStyleKey }) {
     case "round-tag":
       el = <polygon points="1,3 11,3 15,8 11,13 1,13" {...common} />;
       break;
+    case "concave-hexagon":
+      el = <polygon points="1,2.5 15,2.5 12,8 15,13.5 1,13.5 4,8" {...common} />;
+      break;
     case "round-rectangle":
       el = <rect x="1.5" y="3" width="13" height="10" rx="2.5" {...common} {...dashed} />;
       break;
@@ -71,10 +74,12 @@ function rememberLegend(open: boolean) {
   }
 }
 
-export function Legend({ view }: { view: TraceView }) {
-  const present = new Set(view.graph.nodes.map(nodeStyleKey));
+export function Legend({ trace }: { trace: Trace }) {
+  const present = new Set(trace.graph.nodes.map(nodeStyleKey));
   const keys = (Object.keys(NODE_STYLES) as NodeStyleKey[]).filter((k) => present.has(k));
-  const hasChange = view.graph.edges.some((e) => e.role.role === "change");
+  const hasChange = trace.graph.edges.some((e) => e.role.role === "change");
+  const hasSwap = trace.graph.edges.some((e) => e.role.role === "swap");
+  const account = trace.chain !== "bitcoin";
   return (
     <details
       className="legend"
@@ -106,8 +111,18 @@ export function Legend({ view }: { view: TraceView }) {
           <svg width="16" height="16" aria-hidden="true">
             <line x1="1" y1="8" x2="15" y2="8" stroke="var(--trail)" strokeWidth="2.5" />
           </svg>
-          Funds moved (thicker = more; "(3 tx)" = 3 transfers combined)
+          {account
+            ? 'Funds moved, in the asset of each transfer (thicker = more of the traced amount; "(3 tx)" = 3 transfers combined)'
+            : 'Funds moved (thicker = more; "(3 tx)" = 3 transfers combined)'}
         </li>
+        {hasSwap && (
+          <li>
+            <svg width="16" height="16" aria-hidden="true">
+              <line x1="1" y1="8" x2="15" y2="8" stroke="var(--trail)" strokeWidth="2.5" strokeDasharray="1.5 2" />
+            </svg>
+            Into and out of a swap: the value continues in another asset (an allocation)
+          </li>
+        )}
         {hasChange && (
           <li>
             <svg width="16" height="16" aria-hidden="true">
@@ -133,7 +148,7 @@ export function Legend({ view }: { view: TraceView }) {
           <span aria-hidden="true" className="mono" style={{ fontSize: "0.7rem", width: 16 }}>
             +
           </span>
-          "+1.2 BTC hidden": funds moving on through flows hidden by the slider
+          {account ? '"+1.2 ETH hidden"' : '"+1.2 BTC hidden"'}: funds moving on through flows hidden by the slider
         </li>
         <li>
           <svg width="16" height="16" aria-hidden="true">

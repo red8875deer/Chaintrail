@@ -1605,3 +1605,28 @@ h1.mono {
     font-size: 0.8rem;
   }
 }
+
+/* Chain links in the trace form: look like the segmented buttons. */
+.segmented a {
+  padding: 7px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+.segmented a[aria-current="page"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.segmented a:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.trace-form select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--ink);
+  max-width: 100%;
+}
