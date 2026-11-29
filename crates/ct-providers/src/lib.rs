@@ -13,6 +13,7 @@ pub mod esplora;
 mod fixtures;
 pub mod http;
 pub mod trongrid;
+pub mod tronscan;
 mod window;
 
 pub use account::{AccountProvider, FallbackAccount};
@@ -22,6 +23,7 @@ pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use http::{HttpClient, HttpConfig, Transport};
 pub use trongrid::TronGrid;
+pub use tronscan::Tronscan;
 
 /// Minimum gap between requests to each free public account-chain source. Conservative:
 /// eth.blockscout.com allowed 180 REST requests a minute without a key (Nov 2026);
@@ -56,9 +58,15 @@ pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
     FallbackAccount::new(vec![Box::new(Blockscout::eth(http))])
 }
 
-/// Tron from api.trongrid.io.
+/// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
+/// `tx` and the tip; Tronscan cannot page history). `account` asks Tronscan first: it
+/// counts activity exactly, TronGrid only up to one page.
 pub fn tron_provider(http: HttpClient) -> FallbackAccount {
-    FallbackAccount::new(vec![Box::new(TronGrid::mainnet(http))])
+    FallbackAccount::new(vec![
+        Box::new(TronGrid::mainnet(http.clone())),
+        Box::new(Tronscan::mainnet(http)),
+    ])
+    .with_account_order(&[1, 0])
 }
 
 /// [`ethereum_provider`] with its own [`default_http_client`].

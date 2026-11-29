@@ -1,0 +1,7 @@
+{
+  "https://apilist.tronscanapi.com/api/account?address=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t": "accounts-000.json",
+  "https://apilist.tronscanapi.com/api/account?address=TWhM1wFtEbqMNXiffbhDFEmzuS7r4tGj2h": "accounts-003.json",
+  "https://apilist.tronscanapi.com/api/contract?contract=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t": "accounts-001.json",
+  "https://apilist.tronscanapi.com/api/token_trc20/transfers?relatedAddress=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&limit=1&start=0": "accounts-002.json",
+  "https://apilist.tronscanapi.com/api/token_trc20/transfers?relatedAddress=TWhM1wFtEbqMNXiffbhDFEmzuS7r4tGj2h&limit=1&start=0": "accounts-004.json"
+}
