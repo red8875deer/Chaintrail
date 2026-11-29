@@ -39,12 +39,12 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 
 | Crate | Status | Responsibility |
 |---|---|---|
-| `ct-core` | done (Bitcoin) | Domain types. No I/O. Everything else depends on it. |
-| `ct-providers` | Bitcoin done | One adapter per data source, behind per-chain traits. Converts API JSON into `ct-core` types. |
+| `ct-core` | done (Bitcoin, account chains) | Domain types. No I/O. Everything else depends on it. Account chains: `Transfer` with its `ChainPosition`, `FeePayment`, `AccountSummary`, `AccountTx`, `HistoryPage`. |
+| `ct-providers` | Bitcoin done; Ethereum/Tron in Phase 4 | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`). Converts API JSON into `ct-core` types. |
 | `ct-cli` | `check`, `btc address`, `btc tx`, `btc trace` | Command-line front end. |
 | `ct-store` | done (Bitcoin) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever. |
-| `ct-heuristics` | Bitcoin done | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
-| `ct-trace` | Bitcoin done |
+| `ct-heuristics` | Bitcoin done; account: busy wallets, deposit addresses | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
+| `ct-trace` | Bitcoin done; account engine (`account/`) done | Bitcoin engine (`btc.rs`) and account engine (`account/`: allocation rules, timeline replay, swaps, report, graph, in-memory provider and record/replay). |
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |
 | `ct-service` | done | `AppService`: every UI command; request/response views (`views.rs`). |
 | `app/src-tauri` | done | Tauri 2 desktop shell; one command per `AppService` method; own Cargo workspace. |
@@ -57,7 +57,12 @@ Two transaction models, one graph.
 - **UTXO (Bitcoin):** `UtxoTx` with inputs (spending earlier outputs) and outputs.
   Forward tracing follows *outspends* (which tx spent each output).
 - **Account (Ethereum, Tron):** `Transfer` records (native, internal, token) between
-  addresses. Forward tracing follows later outgoing transfers from the receiving address.
+  addresses. An address's history of one asset is replayed in chain order with the traced
+  inflows marked; each outgoing transfer (and fee) is split into a traced and an untraced
+  part under the trace's allocation rule (pro-rata, FIFO, LIFO, LIBR, poison), and the
+  traced parts are followed (ADR-0012). Swaps continue in the asset received; every amount
+  carries its asset and a seed equivalent so the accounting holds across assets. Reports
+  write amounts as decimal strings (wei do not fit a JavaScript number).
 
 Both become **flows** in the trace graph:
 

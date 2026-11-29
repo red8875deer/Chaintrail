@@ -80,9 +80,11 @@ Dates are not committed; quality is.
       and vaults, canonical bridges, Tornado Cash pools, USDT issuer; every address checked on
       its chain; wrong-chain and testnet GraphSense labels removed; OFAC ETH/TRX/USDT mapping
       tested
-- [ ] Deposit-address detection, gas-funding links
-- [ ] Allocation rules: pro-rata (default), FIFO, LIFO, poison, LIBR
-- [ ] DEX swap decoding (value continues in output token)
+- [x] Deposit-address detection
+- [x] Gas-funding links (evidence for deposit addresses)
+- [x] Allocation rules: pro-rata (default), FIFO, LIFO, poison, LIBR (account chains; timeline replay per address and asset, exact integer maths)
+- [x] Account trace engine, forward and backward, with endpoints (labels, contracts, busy wallets), fees, re-arrivals and seed equivalents (ADR-0012)
+- [x] DEX swap decoding (value continues in output token; backward through what was given)
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)

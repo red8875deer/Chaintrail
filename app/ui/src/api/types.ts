@@ -70,7 +70,7 @@ export interface StatusView {
 
 export type ResolveView =
   | { kind: "address"; chain: Chain; address: string; supported: boolean }
-  | { kind: "transaction"; txid: string };
+  | { kind: "transaction"; txid: string; chain: Chain };
 
 // ---- labels ---------------------------------------------------------------------------
 
