@@ -54,7 +54,8 @@ export interface BlockRef {
 
 /** Errors come back with a kind (for styling) and a plain-language message. */
 export interface ServiceError {
-  kind: "invalid_input" | "not_found" | "unavailable" | "cancelled" | "internal";
+  /** `conflict`: changed in another window since it was opened; nothing was written. */
+  kind: "invalid_input" | "not_found" | "unavailable" | "cancelled" | "conflict" | "internal";
   message: string;
 }
 
@@ -108,6 +109,8 @@ export interface PackView {
   origin: string;
   category: EntityCategory;
   confidence: Confidence;
+  /** SHA3-256 of the pack file (absent from older services). */
+  digest?: string;
 }
 
 export interface AddLabelRequest {
@@ -424,6 +427,41 @@ export interface TraceView {
   graph: GraphView;
   /** When the trace was run (unix seconds; absent in old recordings). */
   generated_at?: number;
+  /** What the trace was made with (absent in old recordings and saved traces). */
+  data?: TraceData | null;
+}
+
+/** What a trace was made with, so it can be checked and repeated (views.rs `TraceData`). */
+export interface TraceData {
+  app_version: string;
+  chain: Chain;
+  /** The traced chain's data source (with its fallbacks). */
+  source: string;
+  /** The chain tip when the trace finished: nothing it read is in a later block. */
+  tip_height: number | null;
+  /** Data came through the local cache (spend status can be up to its lifetime older). */
+  cached: boolean;
+  labels: LabelData;
+}
+
+export interface LabelData {
+  /** SHA3-256 over every pack's id and digest: one value for all the label data. */
+  digest: string;
+  labelled_addresses: number;
+  packs: PackRef[];
+}
+
+/** One label pack as a trace used it. */
+export interface PackRef {
+  id: string;
+  title: string;
+  as_of: string | null;
+  labels: number;
+  origin: "built-in" | "user" | "extra";
+  /** File name only (never its folder). */
+  file: string | null;
+  /** SHA3-256 of the pack file. */
+  digest: string;
 }
 
 /** Progress of a running trace (desktop "trace_progress" events; `trace_progress` command
@@ -451,8 +489,153 @@ export interface Commands {
   update_ofac: [Record<string, never>, OfacUpdateView];
   account_tx: [AccountTxRequest, AccountTxView];
   account_trace: [AccountTraceRequest, AccountTraceView];
-  /** Defined in views.rs; the service method arrives later (the page says so until then). */
   account_address: [AccountAddressRequest, AccountAddressView];
+  case_list: [Record<string, never>, CaseListView];
+  case_create: [{ title: string; notes?: string | null }, CaseFile];
+  case_get: [{ id: string }, CaseFile];
+  case_update: [CaseUpdateRequest, CaseFile];
+  case_delete: [{ id: string }, null];
+  case_add_trace: [CaseAddTraceRequest, CaseFile];
+  case_trace: [{ id: string; trace: string }, CaseTraceView];
+  case_update_trace: [CaseUpdateTraceRequest, CaseFile];
+  case_remove_trace: [{ id: string; trace: string }, CaseFile];
+  case_annotate: [CaseAnnotateRequest, CaseFile];
+  case_export: [{ id: string }, CaseExport];
+  case_import: [{ bundle: unknown }, CaseFile];
+}
+
+// ---- case files (crates/ct-service/src/cases.rs, ADR-0013) ----------------------------
+
+/** Which trace engine made a saved trace. */
+export type TraceKind = "bitcoin" | "account";
+
+/** A case without its traces' contents (`case.json`). */
+export interface CaseFile {
+  format: string;
+  version: number;
+  id: string;
+  title: string;
+  notes: string;
+  created_at: number;
+  updated_at: number;
+  next_trace: number;
+  traces: CaseTraceEntry[];
+  annotations: Annotation[];
+}
+
+/** A saved trace as the case lists it. */
+export interface CaseTraceEntry {
+  id: string;
+  kind: TraceKind;
+  title: string;
+  note: string;
+  /** When it was saved into the case; the trace ran at `generated_at`. */
+  saved_at: number;
+  chain: Chain;
+  direction: Direction;
+  seed: string;
+  /** Base units of `symbol` (decimal string). */
+  seed_amount: Units;
+  symbol: string;
+  decimals: number;
+  leads: number;
+  endpoints: number;
+  /** Stopped early, or branches lost to data errors. */
+  partial: boolean;
+  generated_at: number;
+  tip_height: number | null;
+  label_digest: string | null;
+  app_version: string | null;
+  continued_from: string | null;
+  /** The request that made it, to run it again. */
+  request: TraceRequest | AccountTraceRequest;
+}
+
+export type AnnotationTarget = "address" | "transaction";
+
+/** The investigator's own note on an address or transaction: never a label. */
+export interface Annotation {
+  chain: Chain;
+  target: AnnotationTarget;
+  /** As trace reports write it. */
+  item: string;
+  note: string;
+  updated_at: number;
+}
+
+export interface CaseSummary {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  traces: number;
+  annotations: number;
+}
+
+export interface CaseListView {
+  /** Most recently changed first. */
+  cases: CaseSummary[];
+  /** Case folders that could not be read. */
+  problems: string[];
+  folder: string;
+}
+
+export interface CaseUpdateRequest {
+  id: string;
+  title?: string | null;
+  notes?: string | null;
+  /** The notes the editor started from: refused (`conflict`) if the stored notes differ. */
+  previous_notes?: string | null;
+}
+
+export interface CaseAddTraceRequest {
+  id: string;
+  kind: TraceKind;
+  request: TraceRequest | AccountTraceRequest;
+  view: TraceView | AccountTraceView;
+  view_state?: unknown;
+  title?: string | null;
+  note?: string | null;
+}
+
+export interface CaseUpdateTraceRequest {
+  id: string;
+  trace: string;
+  title?: string | null;
+  note?: string | null;
+  previous_note?: string | null;
+  view_state?: unknown;
+}
+
+export interface CaseAnnotateRequest {
+  id: string;
+  chain: Chain;
+  target: AnnotationTarget;
+  item: string;
+  /** Empty removes the note. */
+  note: string;
+  /** The note the editor started from ("" for a new one). */
+  previous?: string | null;
+}
+
+/** A saved trace with the case's entry for it. */
+export interface CaseTraceView {
+  case_id: string;
+  case_title: string;
+  entry: CaseTraceEntry;
+  request: TraceRequest | AccountTraceRequest;
+  view: TraceView | AccountTraceView;
+  view_state: unknown;
+}
+
+/** One case in a single file. */
+export interface CaseExport {
+  format: string;
+  version: number;
+  exported_at: number;
+  app_version: string;
+  case: CaseFile;
+  traces: unknown[];
 }
 
 // ---- Ethereum and Tron (account chains, ADR-0012) -------------------------------------
@@ -727,6 +910,7 @@ export interface AccountTraceView {
   report: AccountTraceReport;
   graph: AccountGraphView;
   generated_at?: number;
+  data?: TraceData | null;
 }
 
 export interface AccountAddressRequest {

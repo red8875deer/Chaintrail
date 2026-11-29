@@ -13,7 +13,7 @@ pub mod pack;
 
 pub use builtin::builtin_packs;
 pub use error::LabelError;
-pub use index::{LabelIndex, LabelRecord, PackSummary};
+pub use index::{LabelIndex, LabelRecord, PackSummary, sha3_hex};
 pub use pack::{Group, PackFile, PackMeta};
 
 /// Pack id used for labels the user adds themselves.

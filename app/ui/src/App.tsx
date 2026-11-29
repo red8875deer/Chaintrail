@@ -2,12 +2,17 @@ import { type FormEvent, useEffect, useState } from "react";
 import { call, isMock } from "./api/client";
 import type { StatusView } from "./api/types";
 import { ErrorBox } from "./components/bits";
+import { CaseProvider } from "./components/CaseNotes";
+import { useCurrentCase } from "./lib/cases";
 import { extractId, formatInt } from "./lib/format";
 import { go, href, useRoute } from "./lib/route";
 import { AccountAddressView } from "./views/AccountAddressView";
 import { AccountTraceView } from "./views/AccountTraceView";
 import { AccountTxView } from "./views/AccountTxView";
 import { AddressView } from "./views/AddressView";
+import { CaseTraceView } from "./views/CaseTraceView";
+import { CasesView } from "./views/CasesView";
+import { CaseView } from "./views/CaseView";
 import { Home } from "./views/Home";
 import { LabelsView } from "./views/LabelsView";
 import { TraceView } from "./views/TraceView";
@@ -32,6 +37,7 @@ export function App() {
   const [query, setQuery] = useState("");
   const [searchError, setSearchError] = useState<unknown>(null);
   const [status, setStatus] = useState<StatusView | null>(null);
+  const current = useCurrentCase();
 
   useEffect(() => {
     call("status", {}).then(setStatus, () => setStatus(null));
@@ -85,7 +91,17 @@ export function App() {
     case "labels":
       page = <LabelsView key={route.address ?? ""} address={route.address} />;
       break;
+    case "cases":
+      page = <CasesView />;
+      break;
+    case "case":
+      page = <CaseView key={route.id} id={route.id} />;
+      break;
+    case "ctrace":
+      page = <CaseTraceView key={`${route.id}/${route.trace}`} id={route.id} trace={route.trace} />;
+      break;
   }
+  const casePage = route.page === "cases" || route.page === "case" || route.page === "ctrace";
 
   return (
     <div className="app">
@@ -129,10 +145,22 @@ export function App() {
           >
             Trace
           </a>
+          <a href={href({ page: "cases" })} aria-current={casePage ? "page" : undefined}>
+            Cases
+          </a>
           <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>
             Labels
           </a>
         </nav>
+        {current && (
+          <a
+            className="current-case"
+            href={href({ page: "case", id: current.id })}
+            title="The case new traces and notes go into. Open it to change cases."
+          >
+            Case: <strong>{current.title}</strong>
+          </a>
+        )}
         {status && (
           <span className="status" title={`Data from ${status.provider}`}>
             {formatInt(status.labelled_addresses)} labelled addresses
@@ -144,7 +172,9 @@ export function App() {
           <ErrorBox error={searchError} />
         </div>
       ) : null}
-      {page}
+      {/* Notes on addresses and transactions go into the current case; case pages provide
+          their own case. */}
+      {casePage ? page : <CaseProvider id={current?.id}>{page}</CaseProvider>}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { call, startTrace } from "../api/client";
 import type {
   AccountChain,
+  AccountTraceRequest,
   AccountTraceView as View,
   AccountTxView,
   AllocationRule,
@@ -49,6 +50,8 @@ function plural(n: number, one: string, many = `${one}s`): string {
 export function AccountTraceView({ chain, params }: { chain: AccountChain; params: AccountTraceParams | null }) {
   const [form, setForm] = useState<FormState>(() => fromParams(params));
   const [view, setView] = useState<View | null>(null);
+  /** The request that made the trace on screen (to save it into a case). */
+  const [shownRequest, setShownRequest] = useState<AccountTraceRequest | null>(null);
   const [error, setError] = useState<unknown>(null);
   /** A problem with what was typed: shown under the form, the results stay as they were. */
   const [formError, setFormError] = useState("");
@@ -160,6 +163,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
         if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value!);
         setRestore(restoreState);
         setView(v);
+        setShownRequest(req);
         const ends = v.report.leads.filter((l) => l.kind.kind === "endpoint").length;
         setAnnounce(
           `Trace ${stopped ? "stopped" : "finished"}: ${v.report.leads.length} leads, ${ends} endpoint${ends === 1 ? "" : "s"}. Results are in the panel after the graph.`,
@@ -442,6 +446,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
 
       <TraceBoard
         trace={trace}
+        save={view && shownRequest ? { kind: "account", request: shownRequest, view } : null}
         running={running}
         error={error}
         restore={restore}

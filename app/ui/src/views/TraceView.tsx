@@ -130,6 +130,8 @@ function toRequest(f: FormState): TraceRequest | string {
 export function TraceView({ params }: { params: TraceParams | null }) {
   const [form, setForm] = useState<FormState>(() => fromParams(params));
   const [view, setView] = useState<View | null>(null);
+  /** The request that made the trace on screen (to save it into a case). */
+  const [shownRequest, setShownRequest] = useState<TraceRequest | null>(null);
   const [error, setError] = useState<unknown>(null);
   /** A problem with what was typed: shown under the form, the results stay as they were. */
   const [formError, setFormError] = useState("");
@@ -209,6 +211,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       if (recent.size > RECENT_MAX) recent.delete(recent.keys().next().value!);
       setRestore(restore);
       setView(v);
+      setShownRequest(req);
       const ends = v.report.leads.filter((l) => l.kind.kind === "endpoint").length;
       setAnnounce(
         `Trace ${stopped ? "stopped" : "finished"}: ${v.report.leads.length} leads, ${ends} endpoint${ends === 1 ? "" : "s"}. Results are in the panel after the graph.`,
@@ -430,6 +433,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
 
       <TraceBoard
         trace={trace}
+        save={view && shownRequest ? { kind: "bitcoin", request: shownRequest, view } : null}
         running={running}
         error={error}
         restore={restore}

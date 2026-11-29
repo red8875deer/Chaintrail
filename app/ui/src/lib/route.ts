@@ -2,6 +2,7 @@
 // #/  #/address/<addr>  #/tx/<txid>  #/trace?txid=…&vout=…&to=…&dir=forward&run=1  #/labels
 // Ethereum and Tron links carry the chain:
 // #/ethereum/tx/<hash>  #/tron/address/<addr>  #/trace?chain=ethereum&hash=…&to=…&token=…&rule=fifo
+// Case files: #/cases  #/case/<id>  #/case/<id>/trace/<trace id>
 
 import { useEffect, useState } from "react";
 import type { AccountChain, AllocationRule, Direction } from "../api/types";
@@ -68,7 +69,11 @@ export type Route =
   | { page: "atx"; chain: AccountChain; hash: string }
   | { page: "aaddress"; chain: AccountChain; address: string }
   | { page: "atrace"; chain: AccountChain; params: AccountTraceParams | null }
-  | { page: "labels"; address?: string };
+  | { page: "labels"; address?: string }
+  | { page: "cases" }
+  | { page: "case"; id: string }
+  /** A trace saved in a case, shown as it was saved. */
+  | { page: "ctrace"; id: string; trace: string };
 
 export function parseRoute(hash: string): Route {
   const h = hash.replace(/^#/, "");
@@ -115,6 +120,12 @@ export function parseRoute(hash: string): Route {
     };
   }
   switch (parts[0]) {
+    case "cases":
+      return { page: "cases" };
+    case "case":
+      if (!parts[1]) return { page: "cases" };
+      if (parts[2] === "trace" && parts[3]) return { page: "ctrace", id: parts[1], trace: parts[3] };
+      return { page: "case", id: parts[1] };
     case "address":
       return parts[1] ? { page: "address", address: parts[1] } : { page: "home" };
     case "tx":
@@ -157,6 +168,12 @@ export function href(route: Route): string {
       return `#/tx/${encodeURIComponent(route.txid)}`;
     case "labels":
       return route.address ? `#/labels?address=${encodeURIComponent(route.address)}` : "#/labels";
+    case "cases":
+      return "#/cases";
+    case "case":
+      return `#/case/${encodeURIComponent(route.id)}`;
+    case "ctrace":
+      return `#/case/${encodeURIComponent(route.id)}/trace/${encodeURIComponent(route.trace)}`;
     case "trace": {
       const p = route.params;
       if (!p) return "#/trace";

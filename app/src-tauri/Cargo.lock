@@ -667,6 +667,7 @@ dependencies = [
  "ct-core",
  "quick-xml 0.41.0",
  "serde",
+ "sha3",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
 ]

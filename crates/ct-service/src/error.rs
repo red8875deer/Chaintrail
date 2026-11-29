@@ -18,6 +18,9 @@ pub enum ErrorKind {
     Unavailable,
     /// The user stopped the work.
     Cancelled,
+    /// What the user changed was changed elsewhere since they opened it (another window):
+    /// nothing was written.
+    Conflict,
     Internal,
 }
 

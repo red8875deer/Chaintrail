@@ -54,6 +54,10 @@ export async function mockCall<K extends keyof Commands>(
   req: Commands[K][0],
 ): Promise<unknown> {
   await delay(name === "btc_trace" || name === "account_trace" ? 600 : 120);
+  if (String(name).startsWith("case_")) {
+    const { mockCaseCall } = await import("./mockCases");
+    return mockCaseCall(name, req);
+  }
   switch (name) {
     case "status":
       return status;

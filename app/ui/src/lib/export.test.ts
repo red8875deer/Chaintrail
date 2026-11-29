@@ -49,6 +49,44 @@ describe("exports carry provenance", () => {
   });
 });
 
+describe("exports say what the trace was made with", () => {
+  it("takes the chain tip and label data from the trace's own record", () => {
+    const v = JSON.parse(JSON.stringify(view)) as TraceView;
+    v.generated_at = Date.UTC(2026, 10, 20, 12, 0) / 1000;
+    v.data = {
+      app_version: "0.2.9",
+      chain: "bitcoin",
+      source: "mempool.space",
+      tip_height: 925_000,
+      cached: true,
+      labels: { digest: "ab".repeat(32), labelled_addresses: 10, packs: [] },
+    };
+    const meta = provenance(v, status as unknown as StatusView, new Date(Date.UTC(2026, 10, 27, 3, 0)));
+    // The trace's version and source, not the app's at export time.
+    expect(meta.app_version).toBe("0.2.9");
+    expect(meta.data_source).toBe("mempool.space");
+    expect(meta.chain_tip).toBe(925_000);
+    expect(meta.traced_at).toBe("2026-11-20 12:00 UTC");
+    expect(meta.label_data).toEqual({ packs: 0, labelled_addresses: 10, digest: "ab".repeat(32) });
+    const csv = leadsCsvWithProvenance(v, meta);
+    // Cells with commas are quoted.
+    const split = (line: string) => [...line.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map((m) => m[1]!.replace(/^"|"$/g, "")).slice(0, -1);
+    const [head, first] = csv.split("\r\n");
+    const cols = split(head!);
+    const cells = split(first!);
+    expect(cells.length).toBe(cols.length);
+    expect(cells[cols.indexOf("chain_tip_height")]).toBe("925000");
+    expect(cells[cols.indexOf("label_data_sha3")]).toBe("ab".repeat(32));
+    expect(cells[cols.indexOf("traced_utc")]).toBe("2026-11-20 12:00 UTC");
+  });
+
+  it("falls back to the app's status for traces made before the record", () => {
+    const meta = provenance(view, status as unknown as StatusView);
+    expect(meta.chain_tip).toBeNull();
+    expect(meta.label_data?.digest).toBeUndefined();
+  });
+});
+
 describe("partial and labelled results are never lost in exports", () => {
   const copy = (): TraceView => JSON.parse(JSON.stringify(view)) as TraceView;
 

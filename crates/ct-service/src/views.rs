@@ -194,13 +194,57 @@ pub struct TraceRequest {
     pub continued_from: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceView {
     pub report: TraceReport,
     pub graph: GraphView,
     /// When the trace was run (unix seconds). Spend status is at most the cache's volatile
     /// lifetime (10 minutes) older.
     pub generated_at: u64,
+    /// What the trace was made with (`None` in traces saved before it was recorded).
+    #[serde(default)]
+    pub data: Option<TraceData>,
+}
+
+/// What a trace was made with, so it can be checked and repeated: the app, the data source,
+/// how far the chain had got, and exactly which label data was used (TRACING.md §1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceData {
+    pub app_version: String,
+    pub chain: Chain,
+    /// The traced chain's data source (with its fallbacks).
+    pub source: String,
+    /// The chain tip when the trace finished: nothing the trace read is in a later block.
+    /// `None`: the source did not say.
+    pub tip_height: Option<u64>,
+    /// Data came through the local cache (confirmed data is kept; spend status and address
+    /// activity can be up to the cache's lifetime older than the trace).
+    pub cached: bool,
+    pub labels: LabelDataView,
+}
+
+/// The label data in use: one digest for all of it and each pack's own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelDataView {
+    /// SHA3-256 over every pack's id and digest (`ct_labels::LabelIndex::digest`).
+    pub digest: String,
+    pub labelled_addresses: usize,
+    pub packs: Vec<PackRef>,
+}
+
+/// One label pack as used by a trace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackRef {
+    pub id: String,
+    pub title: String,
+    pub as_of: Option<String>,
+    pub labels: usize,
+    /// "built-in", "user" (the user's labels folder) or "extra" (a folder given at start).
+    pub origin: String,
+    /// The pack's file name (never its folder: case files and reports may be shared).
+    pub file: Option<String>,
+    /// SHA3-256 of the pack file.
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -219,6 +263,8 @@ pub struct PackView {
     pub origin: String,
     pub category: EntityCategory,
     pub confidence: Confidence,
+    /// SHA3-256 of the pack file.
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -338,11 +384,13 @@ pub struct AccountTraceRequest {
     pub continued_from: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AccountTraceView {
     pub report: ct_trace::account::AccountTraceReport,
     pub graph: ct_trace::account::AccountGraphView,
     pub generated_at: u64,
+    #[serde(default)]
+    pub data: Option<TraceData>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
