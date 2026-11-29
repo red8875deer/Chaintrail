@@ -121,7 +121,8 @@ describe("swaps", () => {
     const t = fromAccount(ethBackward as unknown as AccountTraceView);
     const s = t.graph.nodes.find((n) => n.kind === "swap")!;
     // Named from the labelled pool that paid the USDT.
-    expect(s.label).toMatch(/^Swap via Example DEX USDT\/ETH pool/);
+    // Named, as forward, from the contract the address paid (the report's `swap`).
+    expect(s.label).toMatch(/^Swap via Example DEX router/);
     expect(s.swap!.gave.map((x) => x.asset.symbol)).toEqual(["ETH"]);
     expect(s.swap!.got.map((x) => x.asset.symbol)).toEqual(["USDT"]);
     const exchange = t.graph.nodes.filter((n) => n.entity?.startsWith("Example Exchange"));
@@ -138,9 +139,10 @@ describe("rules and origins", () => {
     const t = fromAccount(ethPoison as unknown as AccountTraceView);
     expect(t.rule).toBe("poison");
     expect(t.leads.every((l) => isAllocated(t, l))).toBe(true);
-    // No amount of a Poison trace is presented as an on-chain fact (the report calls some so).
+    // No amount of a Poison trace is presented as an on-chain fact (the model makes sure of it
+    // even for a report that calls one so; the engine no longer does).
     const view = ethPoison as unknown as AccountTraceView;
-    expect(view.report.leads.some((l) => l.claim.kind === "fact")).toBe(true);
+    expect(view.report.leads.some((l) => l.claim.kind === "fact")).toBe(false);
     expect(t.leads.every((l) => l.claim.kind !== "fact" && l.confidence !== "certain")).toBe(true);
     // Upper bounds: the amounts in the seed asset are more than their seed equivalents.
     const same = t.leads.filter((l) => assetKey(l.asset) === assetKey(t.seedAsset));

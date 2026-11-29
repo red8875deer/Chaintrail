@@ -294,7 +294,9 @@ function buckets(t: Trace): Bucket[] {
                   ? t.chain === "bitcoin"
                     ? "Mined"
                     : "Newly issued or credited"
-                  : "Not followed",
+                  : l.kind.kind === "burned"
+                    ? "Destroyed (burned)"
+                    : "Not followed",
           colour:
             l.kind.kind === "at_rest"
               ? "var(--n-at_rest)"

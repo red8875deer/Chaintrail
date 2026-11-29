@@ -12,13 +12,22 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusView {
     pub version: String,
+    /// The Bitcoin data source.
     pub provider: String,
+    /// The data source of each account chain this build serves (Ethereum, Tron).
+    pub account_sources: Vec<SourceView>,
     pub cache: Option<String>,
     pub labelled_addresses: usize,
     pub packs: usize,
     pub user_labels_dir: Option<String>,
     /// Problems found at startup that the app worked around (a damaged cache or label file).
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceView {
+    pub chain: Chain,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

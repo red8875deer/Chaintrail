@@ -60,9 +60,17 @@ export interface ServiceError {
 
 // ---- status / resolve -----------------------------------------------------------------
 
+export interface SourceView {
+  chain: Chain;
+  name: string;
+}
+
 export interface StatusView {
   version: string;
+  /** The Bitcoin data source. */
   provider: string;
+  /** The data source of each account chain served (Ethereum, Tron). */
+  account_sources?: SourceView[];
   cache: string | null;
   labelled_addresses: number;
   packs: number;
@@ -236,6 +244,8 @@ export type LeadKind =
   | { kind: "endpoint" }
   | { kind: "at_rest" }
   | { kind: "mined" }
+  /** Account chains, forward: sent to the zero address (destroyed). */
+  | { kind: "burned" }
   | { kind: "unexplored"; stop: StopReason };
 
 export interface Lead {
@@ -590,6 +600,14 @@ export interface AccountFlow {
   role: AccountFlowRole;
   note: string | null;
   mixed_in: string | null;
+  /** Both sides of a swap: the contract that swapped. */
+  swap?: SwapVia | null;
+}
+
+export interface SwapVia {
+  contract: Address;
+  /** Its label, or its verified contract name, when known. */
+  name: string | null;
 }
 
 export interface AccountTraceStats {
@@ -612,10 +630,18 @@ export interface AccountTraceStats {
 
 export interface AccountSmallBranch {
   tx_hash: string;
+  /** Sender and recipient of the transfer in both directions (backward, `from` is the
+   * source the branch would continue to). */
+  from: Address;
   to: Address;
   asset: Asset;
+  /** Traced share, in `asset`. */
   amount: Units;
+  /** The same share in the seed asset. */
+  seed_equivalent: Units;
   hop: number;
+  /** Set when the share is an allocation. */
+  mixed_in: string | null;
 }
 
 export interface AccountTraceReport {
@@ -625,6 +651,12 @@ export interface AccountTraceReport {
   seed: string;
   seed_asset: Asset;
   seed_amount: Units;
+  /** The seed transfer as on chain (the traced seed_amount is less when continuing a share). */
+  seed_tx: string;
+  seed_from: Address;
+  seed_to: Address;
+  seed_time: number | null;
+  seed_transfer_amount: Units;
   min_amount: Units;
   config: AccountTraceConfig;
   /** The rule's short name: "pro-rata", "fifo", "lifo", "libr", "poison". */
@@ -674,6 +706,7 @@ export interface AccountGraphEdge {
   role: AccountFlowRole;
   note: string | null;
   mixed_in: string | null;
+  swap?: SwapVia | null;
 }
 
 export interface AccountGraphView {

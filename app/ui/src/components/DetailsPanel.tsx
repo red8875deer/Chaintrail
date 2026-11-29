@@ -86,7 +86,7 @@ function nextBitcoin(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
   if (lead) {
     const k = lead.kind.kind;
     // At rest: nothing moved. Mined: the origin. Mixer: following through is unreliable.
-    if (k === "at_rest" || k === "mined" || lead.category === "mixer") return null;
+    if (k === "at_rest" || k === "mined" || k === "burned" || lead.category === "mixer") return null;
     if (k === "unexplored" && lead.txid && lead.vout !== null && lead.vout !== undefined) {
       return {
         label: again,
@@ -237,7 +237,7 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
   const same = (f: { asset: { contract: string | null } }) => assetKey(f.asset) === assetKey(a);
   if (lead) {
     const k = lead.kind.kind;
-    if (k === "at_rest" || k === "mined" || lead.category === "mixer") return null;
+    if (k === "at_rest" || k === "mined" || k === "burned" || lead.category === "mixer") return null;
     // Funds sent to a contract are pooled by it: there is nothing to follow.
     if (/^Sent to a contract/.test(lead.title)) return null;
     if (k === "unexplored" && lead.txid) {

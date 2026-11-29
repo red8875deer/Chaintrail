@@ -373,12 +373,16 @@ function findSwaps(view: AccountTraceView): SwapParts[] {
     } else out.push({ id, txid, address, via, gave: [...gave], got: [...got] });
   };
   if (forward) {
-    // Traced funds paid to a contract (note "swapped via …"), and that transaction paid the
-    // address another asset (role swap).
+    // Traced funds paid to a contract that swapped (`swap` on the edge; reports saved before
+    // it existed say so in the note), and that transaction paid the address another asset.
     for (const e of edges) {
-      if (e.role.role !== "payment" || !e.note?.startsWith(SWAP_NOTE)) continue;
+      const legacy = !e.swap && e.note?.startsWith(SWAP_NOTE);
+      if (e.role.role !== "payment" || !(e.swap || legacy)) continue;
       const got = edges.filter((x) => x.role.role === "swap" && x.tx_hash === e.tx_hash && x.target === e.source);
-      add(e.tx_hash, e.source, e.note.slice(SWAP_NOTE.length), [e], got);
+      const via = e.swap
+        ? (e.swap.name ?? `contract ${shortId(e.swap.contract.value, 8, 6)}`)
+        : (e.note ?? "").slice(SWAP_NOTE.length);
+      add(e.tx_hash, e.source, via, [e], got);
     }
   } else {
     // Backward: what the address gave (role swap), and the funds it got in the same
@@ -394,7 +398,8 @@ function findSwaps(view: AccountTraceView): SwapParts[] {
       );
       // Named from the contract that paid out (a labelled pool), else the one paid.
       const named = (id: string | undefined) => (id ? view.graph.nodes.find((n) => n.id === id)?.entity : undefined);
-      const via = named(got[0]?.source) ?? named(e.target) ?? `contract ${shortId(e.target, 8, 6)}`;
+      const via =
+        e.swap?.name ?? named(got[0]?.source) ?? named(e.target) ?? `contract ${shortId(e.target, 8, 6)}`;
       add(e.tx_hash, e.source, via, [e], got);
     }
   }
@@ -408,9 +413,10 @@ export function fromAccount(view: AccountTraceView): Trace {
   const chain = r.chain;
   const forward = r.direction === "forward";
   const seedAsset = asset(r.seed_asset);
+  // The report names the seed transfer (older saved reports only in the seed text).
   const seedParts = /^(\S+) → (\S+)/.exec(r.seed);
-  const seedHash = seedParts?.[1] ?? "";
-  const recipient = seedParts?.[2] ?? "";
+  const seedHash = r.seed_tx ?? seedParts?.[1] ?? "";
+  const recipient = r.seed_to?.value ?? seedParts?.[2] ?? "";
 
   // Poison: every amount is an upper bound (ADR-0012), whatever the report says about the
   // funds being mixed. An amount the report calls an on-chain fact is shown as what it is.
@@ -471,11 +477,15 @@ export function fromAccount(view: AccountTraceView): Trace {
     }
   }
   for (const l of leads) if (l.address) holds(l.address, l.asset);
-  // Backward: who sent the traced payment (the sources' first hop, or a lead right there).
+  // Backward: who sent the traced payment (the report says; older saved reports: the
+  // sources' first hop, or a lead right there).
   const senders = new Set<string>();
-  if (!forward) {
+  if (!forward && r.seed_from) senders.add(r.seed_from.value);
+  else if (!forward) {
     for (const f of r.flows) if (f.hop === 1 && f.role.role === "source") senders.add(f.to.value);
     for (const l of leads) if (l.hops === 0 && l.address && assetKey(l.asset) === assetKey(seedAsset)) senders.add(l.address);
+  }
+  if (!forward) {
     senders.delete(recipient);
     senders.forEach((s) => holds(s, seedAsset));
   }
@@ -584,8 +594,9 @@ export function fromAccount(view: AccountTraceView): Trace {
     });
   }
   // Backward: the traced payment itself, from its sender to the recipient (the start).
-  let seedTime: number | null = null;
-  for (const l of leads) if (l.path[0] === seedHash && l.first_time !== null && l.hops === 0) seedTime = l.first_time;
+  let seedTime: number | null = r.seed_time ?? null;
+  if (seedTime === null)
+    for (const l of leads) if (l.path[0] === seedHash && l.first_time !== null && l.hops === 0) seedTime = l.first_time;
   if (!forward && recipient) {
     const list = [...senders];
     for (const sender of list) {
@@ -634,7 +645,8 @@ export function fromAccount(view: AccountTraceView): Trace {
   }
 
   // Leads on their nodes (an endpoint first, else the largest).
-  const named = (l: MLead) => l.kind.kind === "endpoint" || l.kind.kind === "mined";
+  const named = (l: MLead) =>
+    l.kind.kind === "endpoint" || l.kind.kind === "mined" || l.kind.kind === "burned";
   // An address "credited without a transfer" keeps its own name: the funds also passed
   // through it, and the credit is one of its leads.
   const credited = (l: MLead) => l.kind.kind === "mined" && !/^Newly issued/.test(l.title);

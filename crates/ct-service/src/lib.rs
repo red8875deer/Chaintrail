@@ -151,6 +151,14 @@ impl AppService {
         StatusView {
             version: env!("CARGO_PKG_VERSION").to_string(),
             provider: self.provider.name().to_string(),
+            account_sources: self
+                .accounts
+                .iter()
+                .map(|p| SourceView {
+                    chain: p.chain(),
+                    name: p.name().to_string(),
+                })
+                .collect(),
             cache: self.cache_path.as_ref().map(|p| p.display().to_string()),
             labelled_addresses: labels.len(),
             packs: labels.packs().len(),
@@ -558,7 +566,11 @@ impl AppService {
                 .as_deref()
                 .map(|m| normalize_tx_hash(chain, m))
                 .transpose()?,
-            continued_from: req.continued_from.clone(),
+            continued_from: req
+                .continued_from
+                .as_deref()
+                .map(|t| normalize_account_trail(chain, t))
+                .transpose()?,
             ..defaults
         };
         let labels = self.labels();
@@ -652,6 +664,44 @@ fn normalize_trail(text: &str) -> Result<String> {
     let mut parts: Vec<String> = text
         .split(" > ")
         .map(normalize_seed)
+        .collect::<Result<_>>()?;
+    if parts.len() > MAX_TRAIL {
+        parts.drain(1..parts.len() - (MAX_TRAIL - 1));
+    }
+    Ok(parts.join(" > "))
+}
+
+/// A chain of account-trace seeds ("hash → address (SYMBOL)", as reports write them)
+/// separated by " > ", each checked and normalised, at most `MAX_TRAIL` long.
+fn normalize_account_trail(chain: Chain, text: &str) -> Result<String> {
+    let mut parts: Vec<String> = text
+        .split(" > ")
+        .map(|part| {
+            let bad = || ServiceError::invalid(format!("not a trace seed: {part}"));
+            let (hash, rest) = part.split_once('→').ok_or_else(bad)?;
+            let rest = rest.trim();
+            let (address, symbol) = match rest.split_once(' ') {
+                Some((a, s)) => (a, Some(s.trim())),
+                None => (rest, None),
+            };
+            let hash = normalize_tx_hash(chain, hash.trim())?;
+            let address = Address::parse(chain, address)?;
+            Ok(match symbol {
+                None => format!("{hash} → {address}"),
+                Some(s) => {
+                    let sym = s
+                        .strip_prefix('(')
+                        .and_then(|s| s.strip_suffix(')'))
+                        .filter(|s| {
+                            !s.is_empty()
+                                && s.len() <= 16
+                                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                        })
+                        .ok_or_else(bad)?;
+                    format!("{hash} → {address} ({sym})")
+                }
+            })
+        })
         .collect::<Result<_>>()?;
     if parts.len() > MAX_TRAIL {
         parts.drain(1..parts.len() - (MAX_TRAIL - 1));
@@ -1005,6 +1055,36 @@ mod tests {
         assert!(a.next.is_none());
         let json = serde_json::to_string(&a).unwrap();
         assert!(json.contains("\"amount\":\"5000000\""), "{json}");
+    }
+
+    #[test]
+    fn account_trails_are_checked_and_normalised() {
+        let h = "AB".repeat(32);
+        let t = format!(
+            "0x{h} → 0x00000000000000000000000000000000000000AA (USDT) > 0x{h} → 0x0000000000000000000000000000000000000002"
+        );
+        let n = normalize_account_trail(Chain::Ethereum, &t).unwrap();
+        let lower = "ab".repeat(32);
+        assert_eq!(
+            n,
+            format!(
+                "0x{lower} → 0x00000000000000000000000000000000000000aa (USDT) > 0x{lower} → 0x0000000000000000000000000000000000000002"
+            )
+        );
+        for bad in [
+            "nonsense".to_string(),
+            format!("0x{h} → bc1qxyz"),
+            format!("0x{h} → 0x0000000000000000000000000000000000000002 (<script>)"),
+            format!("{h} → TVmYFoST9AGCoxryWJCfMSa6wB2fzkqm2d"),
+        ] {
+            assert!(
+                normalize_account_trail(Chain::Ethereum, &bad).is_err(),
+                "{bad}"
+            );
+        }
+        let long = vec![format!("{lower} → TVmYFoST9AGCoxryWJCfMSa6wB2fzkqm2d"); 30].join(" > ");
+        let n = normalize_account_trail(Chain::Tron, &long).unwrap();
+        assert_eq!(n.split(" > ").count(), MAX_TRAIL);
     }
 
     #[tokio::test]

@@ -108,6 +108,8 @@ export function leadKindName(kind: LeadKind, chain: Chain = "bitcoin"): string {
     case "mined":
       // Account chains: tokens newly issued, or credits a history does not show as transfers.
       return chain === "bitcoin" ? "Newly mined" : "Origin";
+    case "burned":
+      return "Destroyed (burned)";
     case "unexplored":
       return "Not followed";
   }
@@ -161,6 +163,8 @@ export function leadKindExplanation(
       return "The funds have not moved since: they are still in this unspent output.";
     case "mined":
       return "The funds were created by mining (a coinbase transaction).";
+    case "burned":
+      return "The funds were sent to the zero address, which nobody controls: they were destroyed (burned). Tokens are burned when they are redeemed or bridged, so the token's issuer or the bridge may hold records of who burned them.";
     case "unexplored":
       return `The trace did not follow these funds further (${stopReasonText(kind.stop)}). This is a limit of the trace, not an endpoint.`;
   }
@@ -339,6 +343,8 @@ export function nodeStyleKey(n: StyledNode): NodeStyleKey {
         return "unexplored";
       case "mined":
         return n.chain && n.chain !== "bitcoin" ? "origin" : "mining";
+      case "burned":
+        return "origin";
       case "endpoint":
         break;
     }
