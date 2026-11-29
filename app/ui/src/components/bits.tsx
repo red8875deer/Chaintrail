@@ -1,9 +1,9 @@
 // Small building blocks used everywhere: amounts, trust markers, ids, errors.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Claim, Confidence, EntityCategory } from "../api/types";
+import type { Claim, Confidence, EntityCategory, LabelView } from "../api/types";
 import { ApiError } from "../api/client";
-import { btcParts, shortId } from "../lib/format";
+import { btcParts, shortId, unitsParts } from "../lib/format";
 import {
   CONFIDENCE_MEANING,
   CONFIDENCE_NAMES,
@@ -24,6 +24,38 @@ export function Btc({ sats, unit = true, signed = false }: { sats: number; unit?
       {p.whole}.{p.decimals}
       <span className="zeros">{p.zeros}</span>
       {unit && <span className="unit">BTC</span>}
+    </span>
+  );
+}
+
+/**
+ * An amount of any asset from base units (a decimal string for wei): exact, grouped, every
+ * significant decimal. For assets with up to 8 decimals the trailing zeros are shown faint
+ * (as for BTC), so amounts line up.
+ */
+export function Amount({
+  units,
+  asset,
+  unit = true,
+  signed = false,
+}: {
+  units: number | bigint | string;
+  asset: { symbol: string; decimals: number };
+  unit?: boolean;
+  signed?: boolean;
+}) {
+  const p = unitsParts(units, asset.decimals);
+  const negative = p.sign === "-";
+  const positive = !negative && (p.whole !== "0" || /[1-9]/.test(p.decimals));
+  const cls = signed ? (positive ? "btc pos" : negative ? "btc neg" : "btc") : "btc";
+  return (
+    <span className={cls}>
+      {signed && positive ? "+" : ""}
+      {p.sign}
+      {p.whole}
+      {p.decimals ? `.${p.decimals}` : ""}
+      {asset.decimals <= 8 && <span className="zeros">{p.zeros}</span>}
+      {unit && <span className="unit">{asset.symbol}</span>}
     </span>
   );
 }
@@ -62,6 +94,18 @@ export function CategoryTag({ category }: { category: EntityCategory }) {
     <span className="tag">
       <span className="swatch" style={{ background: categoryColor(category) }} />
       {categoryName(category)}
+    </span>
+  );
+}
+
+/** A third-party label next to an address: marked as a label (a lead, not proof). */
+export function LabelInline({ label }: { label: LabelView }) {
+  return (
+    <span className="lead-meta" title={`Third-party label from ${label.source}: a lead, not proof`}>
+      <span className="basis attribution">Label</span>
+      <strong style={{ color: "var(--ink)" }}>{label.entity}</strong>
+      <CategoryTag category={label.category} />
+      <Meter confidence={label.confidence} />
     </span>
   );
 }
@@ -120,7 +164,9 @@ export function friendlyError(message: string): string {
   if (/\b5\d\d\b|bad gateway|service unavailable|timed? ?out/i.test(message))
     return `The free data source did not answer (${message}). Try again in a moment.`;
   if (/invalid character|invalid checksum|unknown address format|not a valid address/i.test(message))
-    return "That is not a Bitcoin address or transaction id. Check for missing or extra characters.";
+    return "That is not a valid address or transaction id. Check for missing or extra characters.";
+  if (/unknown command|command \S+ not found/i.test(message))
+    return "This version of ChainTrail cannot do that yet (the app is older than this page). Update ChainTrail and try again.";
   return message;
 }
 

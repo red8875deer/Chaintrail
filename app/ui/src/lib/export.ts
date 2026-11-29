@@ -1,9 +1,20 @@
 // Exports: the full report (JSON), leads (CSV) and the graph (PNG).
+//
+// Every function takes any trace (Bitcoin or account view, or the model). Bitcoin exports
+// are as before (BTC columns); Ethereum and Tron exports say the asset of every amount, its
+// seed equivalent and the allocation rule.
 
 import { call, isDesktop } from "../api/client";
-import type { StatusView, TraceView } from "../api/types";
-import { csvCell, formatBtc, formatShare, formatUtc } from "./format";
+import type { StatusView } from "../api/types";
+import { csvCell, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
+import type { AnyTrace } from "./graph";
 import { categoryName, describeClaim, leadKindName } from "./meaning";
+import { type MAsset, type Trace, RULE_HELP, RULE_NAMES, allocationTag, assetKey, isAllocated, toTrace } from "./model";
+
+/** An exact amount in words: all 8 decimals for BTC (as before), every significant one else. */
+function exact(t: Trace, amount: bigint, a: MAsset = t.seedAsset): string {
+  return `${formatUnits(amount, a.decimals, t.chain === "bitcoin" ? 8 : 2)} ${a.symbol}`;
+}
 
 /**
  * Saves a file and says where it went. The desktop app asks where to save it (a save
@@ -29,29 +40,29 @@ async function download(name: string, data: BlobPart, type: string): Promise<str
 }
 
 /** What makes a trace incomplete: stopped early, or branches lost to data errors. */
-export function partialNotes(view: TraceView): string[] {
-  const leads = view.report.leads;
-  const open = (reason: string) =>
-    leads.filter((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === reason);
-  const sum = (ls: typeof leads) => ls.reduce((a, l) => a + l.amount, 0);
+export function partialNotes(view: AnyTrace): string[] {
+  const t = toTrace(view);
+  const leads = t.leads;
+  const open = (reason: string) => leads.filter((l) => l.kind.kind === "unexplored" && l.kind.stop.reason === reason);
+  const sum = (ls: typeof leads) => ls.reduce((a, l) => a + l.equiv, 0n);
   const notes: string[] = [];
   const stopped = open("stopped");
   if (stopped.length > 0)
     notes.push(
-      `PARTIAL RESULTS: the trace was stopped early; ${stopped.length} branch${stopped.length === 1 ? "" : "es"} (${formatBtc(sum(stopped), 8)} BTC, ${formatShare(sum(stopped), view.report.seed_amount)} of the traced amount) were still open.`,
+      `PARTIAL RESULTS: the trace was stopped early; ${stopped.length} branch${stopped.length === 1 ? "" : "es"} (${exact(t, sum(stopped))}, ${formatShare(sum(stopped), t.seedAmount)} of the traced amount) were still open.`,
     );
   const errors = open("error");
   if (errors.length > 0)
     notes.push(
-      `INCOMPLETE: ${errors.length} branch${errors.length === 1 ? "" : "es"} (${formatBtc(sum(errors), 8)} BTC) could not be followed because of data errors; trace again to retry them.`,
+      `INCOMPLETE: ${errors.length} branch${errors.length === 1 ? "" : "es"} (${exact(t, sum(errors))}) could not be followed because of data errors; trace again to retry them.`,
     );
   return notes;
 }
 
-function baseName(view: TraceView): string {
-  const parts = view.report.seed.split(/[^0-9a-zA-Z]+/).filter(Boolean);
+function baseName(t: Trace): string {
+  const parts = t.seed.split(/[^0-9a-zA-Z]+/).filter(Boolean);
   const seed = [parts[0]?.slice(0, 16), ...parts.slice(1).map((p) => p.slice(0, 12))].filter(Boolean).join("-");
-  return `chaintrail-${view.report.direction}-${seed}`;
+  return t.chain === "bitcoin" ? `chaintrail-${t.direction}-${seed}` : `chaintrail-${t.chain}-${t.direction}-${seed}`;
 }
 
 /** Who made an export, when, from what data and with which settings. */
@@ -74,48 +85,69 @@ async function status(): Promise<StatusView | null> {
 }
 
 /** The trace's settings in words, e.g. "forward from …, max hops 8, …". */
-export function settingsText(view: TraceView): string {
-  const r = view.report;
-  const c = r.config;
-  const parts = [
-    `${r.direction} from ${r.seed}`,
-    `traced amount ${formatBtc(r.seed_amount, 8)} BTC`,
-    `max hops ${c.max_hops}`,
-    `max transactions ${c.max_txs}`,
-    `branches under ${formatBtc(r.min_amount, 8)} BTC not followed`,
-    `address checks ${c.check_addresses ? "on" : "off"}`,
-    `allocation ${r.allocation}`,
-  ];
-  if (c.seed_share !== null && c.seed_share !== undefined)
+export function settingsText(view: AnyTrace): string {
+  const t = toTrace(view);
+  const c = t.config;
+  let parts: string[];
+  if (t.source.kind === "bitcoin") {
+    const r = t.source.view.report;
+    parts = [
+      `${r.direction} from ${r.seed}`,
+      `traced amount ${exact(t, t.seedAmount)}`,
+      `max hops ${r.config.max_hops}`,
+      `max transactions ${r.config.max_txs}`,
+      `branches under ${exact(t, t.minAmount)} not followed`,
+      `address checks ${r.config.check_addresses ? "on" : "off"}`,
+      `allocation ${r.allocation}`,
+    ];
+  } else {
+    const r = t.source.view.report;
+    parts = [
+      `${r.direction} on ${r.chain} from ${r.seed}`,
+      `traced amount ${exact(t, t.seedAmount)}${t.seedAsset.contract ? ` (token contract ${t.seedAsset.contract})` : ""}`,
+      `max hops ${r.config.max_hops}`,
+      `max addresses ${r.config.max_addresses}`,
+      `history limit ${r.config.max_history} movements per address`,
+      `branches under ${exact(t, t.minAmount)} not followed`,
+      `address checks ${r.config.check_addresses ? "on" : "off"}`,
+      `allocation rule ${RULE_NAMES[t.rule]}${t.rule === "poison" ? " (amounts are upper bounds)" : ""}`,
+    ];
+  }
+  if (c.seedShare !== null)
     parts.push(
-      c.continued_from
-        ? `continued from the trace of ${c.continued_from}, following only its share of the seed`
+      c.continuedFrom
+        ? `continued from the trace of ${c.continuedFrom}, following only its share of the seed`
         : `continued from an earlier trace, following only its share of the seed`,
     );
-  else if (c.continued_from) parts.push(`continued from the trace of ${c.continued_from}`);
-  if (c.mixed_in) parts.push(`funds already mixed in ${c.mixed_in}`);
+  else if (c.continuedFrom) parts.push(`continued from the trace of ${c.continuedFrom}`);
+  if (c.mixedIn) parts.push(`funds already mixed in ${c.mixedIn}`);
   return parts.join("; ");
 }
 
-export function provenance(view: TraceView, s: StatusView | null, generated = new Date()): Provenance {
+export function provenance(view: AnyTrace, s: StatusView | null, generated = new Date()): Provenance {
+  const t = toTrace(view);
   return {
     generated_at: formatUtc(generated.getTime() / 1000),
     app: "ChainTrail",
     app_version: s?.version ?? null,
-    data_source: s?.provider ?? null,
+    // The status names the Bitcoin source only; the Ethereum/Tron source is not reported yet.
+    data_source: t.chain === "bitcoin" ? (s?.provider ?? null) : null,
     label_data: s ? { packs: s.packs, labelled_addresses: s.labelled_addresses } : null,
-    settings: settingsText(view),
+    settings: settingsText(t),
     notes: [
-      ...partialNotes(view),
+      ...partialNotes(t),
       "Leads are leads, not proof: anything inferred or taken from a label is marked as such.",
-      "Where traced funds were mixed with other funds, amounts are pro-rata shares (see mixed_in on each lead).",
+      t.chain === "bitcoin"
+        ? "Where traced funds were mixed with other funds, amounts are pro-rata shares (see mixed_in on each lead)."
+        : `Where traced funds were mixed with other funds or swapped, amounts are allocations under the ${RULE_NAMES[t.rule]} rule (see mixed_in on each lead): ${RULE_HELP[t.rule]} Every amount is in base units of its asset (a decimal string); seed_equivalent is the share of the traced amount a lead stands for, in the traced asset.`,
     ],
   };
 }
 
-export async function exportJson(view: TraceView): Promise<string> {
-  const meta = provenance(view, await status());
-  return download(`${baseName(view)}.json`, JSON.stringify({ chaintrail_export: meta, ...view }, null, 2), "application/json");
+export async function exportJson(view: AnyTrace): Promise<string> {
+  const t = toTrace(view);
+  const meta = provenance(t, await status());
+  return download(`${baseName(t)}.json`, JSON.stringify({ chaintrail_export: meta, ...t.source.view }, null, 2), "application/json");
 }
 
 /** Sats as a plain BTC number for data tools: no digit grouping, 8 decimals. */
@@ -127,33 +159,38 @@ export function plainBtc(sats: number): string {
 }
 
 /** A share as a plain fraction with 6 decimals ("0.777100"), from integers only. */
-export function plainShare(part: number, total: number): string {
-  if (total <= 0) return "0.000000";
-  const millionths = (BigInt(Math.trunc(part)) * 2_000_000n + BigInt(Math.trunc(total))) / (2n * BigInt(Math.trunc(total)));
+export function plainShare(part: number | bigint, total: number | bigint): string {
+  const p = typeof part === "bigint" ? part : BigInt(Math.trunc(part));
+  const t = typeof total === "bigint" ? total : BigInt(Math.trunc(total));
+  if (t <= 0n) return "0.000000";
+  const millionths = (p * 2_000_000n + t) / (2n * t);
   return `${millionths / 1_000_000n}.${(millionths % 1_000_000n).toString().padStart(6, "0")}`;
 }
 
 /**
  * One row per lead, header on the first row, plain numbers (no digit grouping, shares as
  * fractions) so data tools and spreadsheets read it directly. With `meta`, every row also
- * says when, with what and how the trace was made.
+ * says when, with what and how the trace was made. Bitcoin: amounts in BTC. Ethereum and
+ * Tron: every row says its asset (and token contract), the amount in that asset, its seed
+ * equivalent and the allocation rule.
  */
-export function leadsCsv(view: TraceView, meta?: Provenance): string {
-  const r = view.report;
+export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
+  const t = toTrace(view);
+  const account = t.chain !== "bitcoin";
   const header = [
     "lead",
     "kind",
     "category",
     "address",
     "transaction",
-    "amount_btc",
+    ...(account ? ["asset", "asset_contract", "amount", "seed_equivalent", "seed_asset"] : ["amount_btc"]),
     "share_of_traced",
     "hops",
     "first_seen_utc",
     "confidence",
     "basis",
     "amount_basis",
-    "coin",
+    ...(account ? ["allocation_rule"] : ["coin"]),
     "path",
     "largest_transfer",
     "all_transactions",
@@ -161,57 +198,60 @@ export function leadsCsv(view: TraceView, meta?: Provenance): string {
     "address_labels",
     ...(meta ? ["generated_utc", "app_version", "data_source", "trace_settings", "trace_status"] : []),
   ];
+  const col = (name: string) => header.indexOf(name);
   // Labels on a lead's own address (a sanctioned person's deposit at an exchange, say), so
   // a records request built from the CSV does not lose them.
-  const labelsOf = (l: (typeof r.leads)[number]) =>
+  const labelsOf = (l: (typeof t.leads)[number]) =>
     l.address
-      ? r.labels_seen
-          .filter((s) => s.address.value === l.address!.value)
-          .map(
-            (s) =>
-              `${s.entity} (${categoryName(s.category)}${s.claim.kind === "attribution" ? `, ${s.claim.source}` : ""})`,
-          )
+      ? t.labelsSeen
+          .filter((s) => s.address === l.address)
+          .map((s) => `${s.entity} (${categoryName(s.category)}${s.claim.kind === "attribution" ? `, ${s.claim.source}` : ""})`)
           .join(" | ")
       : "";
-  const status = partialNotes(view).join(" ") || "complete within its limits";
+  const status = partialNotes(t).join(" ") || "complete within its limits";
   // Every transfer into an endpoint address (forward) or out of a source (backward), oldest
   // first: the lead's own transaction is on its shortest route, which can be a small test
   // payment before the main deposit.
-  const forward = r.direction === "forward";
-  const transfers = (l: (typeof r.leads)[number]) => {
+  const forward = t.direction === "forward";
+  const mine = (l: (typeof t.leads)[number], f: (typeof t.flows)[number]) =>
+    (forward ? f.to : f.from) === l.address && (!account || assetKey(f.asset) === assetKey(l.asset));
+  const transfers = (l: (typeof t.leads)[number]) => {
     if (l.kind.kind !== "endpoint" || !l.address) return "";
-    const a = l.address.value;
     const seen = new Map<string, number>();
-    for (const f of r.flows)
-      if ((forward ? f.to?.value : f.from?.value) === a && !seen.has(f.txid)) seen.set(f.txid, f.time ?? Infinity);
-    return [...seen].sort((x, y) => x[1] - y[1]).map(([t]) => t).join(" ");
+    for (const f of t.flows) if (mine(l, f) && !seen.has(f.txid)) seen.set(f.txid, f.time ?? Infinity);
+    return [...seen].sort((x, y) => x[1] - y[1]).map(([x]) => x).join(" ");
   };
   // The transfer that carried most of an endpoint's amount (the lead's own transaction is on
   // its shortest route, which may be a small test payment).
-  const largest = (l: (typeof r.leads)[number]) => {
+  const largest = (l: (typeof t.leads)[number]) => {
     if (l.kind.kind !== "endpoint" || !l.address) return "";
-    const a = l.address.value;
-    const by = new Map<string, number>();
-    for (const f of r.flows)
-      if ((forward ? f.to?.value : f.from?.value) === a) by.set(f.txid, (by.get(f.txid) ?? 0) + f.amount);
-    return [...by].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
+    const by = new Map<string, bigint>();
+    for (const f of t.flows) if (mine(l, f)) by.set(f.txid, (by.get(f.txid) ?? 0n) + f.amount);
+    return [...by].sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0))[0]?.[0] ?? "";
   };
-  const rows = r.leads.map((l) => {
+  const basisOf = (l: (typeof t.leads)[number]) => {
+    if (!account) return l.mixed_in ? `pro-rata share (funds mixed in ${l.mixed_in})` : "on-chain (unmixed)";
+    if (!isAllocated(t, l)) return "on-chain (unmixed)";
+    return `${allocationTag(t)}${l.mixed_in ? ` (funds mixed or swapped in ${l.mixed_in})` : ""}`;
+  };
+  const rows: (string | number)[][] = t.leads.map((l) => {
     const c = describeClaim(l.claim);
     return [
       l.title,
-      leadKindName(l.kind),
+      leadKindName(l.kind, t.chain),
       l.category ? categoryName(l.category) : "",
-      l.address?.value ?? "",
+      l.address ?? "",
       l.txid ?? "",
-      plainBtc(l.amount),
-      plainShare(l.amount, r.seed_amount),
+      ...(account
+        ? [l.asset.symbol, l.asset.contract ?? "", plainUnits(l.amount, l.asset.decimals), plainUnits(l.equiv, t.seedAsset.decimals), t.seedAsset.symbol]
+        : [plainUnits(l.amount, 8)]),
+      plainShare(l.equiv, t.seedAmount),
       l.hops,
       l.first_time !== null ? formatUtc(l.first_time) : "",
       l.confidence,
       c.kind,
-      l.mixed_in ? `pro-rata share (funds mixed in ${l.mixed_in})` : "on-chain (unmixed)",
-      l.txid && l.vout !== null && l.vout !== undefined ? `${l.txid}:${l.vout}` : "",
+      basisOf(l),
+      ...(account ? [RULE_NAMES[t.rule]] : [l.txid && l.vout !== null && l.vout !== undefined ? `${l.txid}:${l.vout}` : ""]),
       l.path.join(" > "),
       largest(l),
       transfers(l),
@@ -229,39 +269,57 @@ export function leadsCsv(view: TraceView, meta?: Provenance): string {
     ];
   });
   // What is not a lead, so the amounts add up to the traced amount.
-  const extra = (name: string, amount: number, why: string) => {
+  const extra = (name: string, amount: bigint, why: string) => {
     const row: (string | number)[] = new Array(header.length).fill("");
     row[0] = name;
     row[1] = "not a lead";
-    row[5] = plainBtc(amount);
-    row[6] = plainShare(amount, r.seed_amount);
-    row[header.indexOf("evidence_or_source")] = why;
+    if (account) {
+      row[col("asset")] = t.seedAsset.symbol;
+      row[col("asset_contract")] = t.seedAsset.contract ?? "";
+      row[col("amount")] = plainUnits(amount, t.seedAsset.decimals);
+      row[col("seed_equivalent")] = plainUnits(amount, t.seedAsset.decimals);
+      row[col("seed_asset")] = t.seedAsset.symbol;
+      row[col("allocation_rule")] = RULE_NAMES[t.rule];
+    } else row[col("amount_btc")] = plainUnits(amount, 8);
+    row[col("share_of_traced")] = plainShare(amount, t.seedAmount);
+    row[col("evidence_or_source")] = why;
     if (meta)
       row.splice(header.length - 5, 5, meta.generated_at, meta.app_version ?? "", meta.data_source ?? "", meta.settings, status);
     return row;
   };
-  if (r.stats.below_threshold > 0)
+  if (t.belowThreshold > 0n)
     rows.push(
       extra(
         "Small branches not followed",
-        r.stats.below_threshold,
-        `branches under ${plainBtc(r.min_amount)} BTC; the largest are listed with their coins in the JSON export (small_branches)`,
+        t.belowThreshold,
+        account
+          ? `branches under ${plainUnits(t.minAmount, t.seedAsset.decimals)} ${t.seedAsset.symbol}; the largest are listed with their transactions in the JSON export (small_branches)`
+          : `branches under ${plainUnits(t.minAmount, 8)} BTC; the largest are listed with their coins in the JSON export (small_branches)`,
       ),
     );
-  if (r.stats.fees > 0) rows.push(extra("Fees", r.stats.fees, "transaction fees paid from the traced funds (and rounding)"));
+  if (t.fees > 0n) rows.push(extra("Fees", t.fees, "transaction fees paid from the traced funds (and rounding)"));
+  if (t.overAllocated > 0n)
+    rows.push(
+      extra(
+        "Counted twice (replay corrections)",
+        -t.overAllocated,
+        "a branch already followed got slightly less on a later replay of its address: counted twice above, taken off here",
+      ),
+    );
   return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 /** The CSV with provenance columns on every row. */
-export function leadsCsvWithProvenance(view: TraceView, meta: Provenance): string {
+export function leadsCsvWithProvenance(view: AnyTrace, meta: Provenance): string {
   return leadsCsv(view, meta);
 }
 
-export async function exportCsv(view: TraceView): Promise<string> {
+export async function exportCsv(view: AnyTrace): Promise<string> {
+  const t = toTrace(view);
   const s = await status();
   // A byte-order mark so spreadsheet programs read the file as UTF-8 ("Zürich").
-  const csv = leadsCsvWithProvenance(view, provenance(view, s));
-  return download(`${baseName(view)}-leads.csv`, "\uFEFF" + csv, "text/csv;charset=utf-8");
+  const csv = leadsCsvWithProvenance(t, provenance(t, s));
+  return download(`${baseName(t)}-leads.csv`, "\uFEFF" + csv, "text/csv;charset=utf-8");
 }
 
 /** Leads listed under the graph in the PNG; the rest are in the CSV and JSON. */
@@ -269,29 +327,32 @@ const PNG_LEADS = 15;
 
 /** Saves the graph image with a header (what was traced, when, what is hidden, whether it
  * is complete) and the largest leads; `null` if there is nothing to save. */
-export function exportPng(view: TraceView, dataUrl: string, drawnNote: string): Promise<string> | null {
+export function exportPng(view: AnyTrace, dataUrl: string, drawnNote: string): Promise<string> | null {
   const data = dataUrl.split(",")[1] ?? "";
   if (!data) return null;
+  const t = toTrace(view);
   return (async () => {
-    const meta = provenance(view, await status());
+    const meta = provenance(t, await status());
     const img = new Image();
     img.src = dataUrl;
     await img.decode();
-    const r = view.report;
-    const leads = r.leads
+    const leads = t.leads
       .map((l, i) => ({ l, i }))
-      .sort((a, b) => b.l.amount - a.l.amount)
+      .sort((a, b) => (b.l.equiv > a.l.equiv ? 1 : b.l.equiv < a.l.equiv ? -1 : 0))
       .slice(0, PNG_LEADS);
+    const account = t.chain !== "bitcoin";
     const lines = [
-      `ChainTrail trace: ${r.direction} from ${r.seed}`,
-      `Traced amount ${formatBtc(r.seed_amount, 8)} BTC. Generated ${meta.generated_at}${meta.app_version ? ` with ChainTrail ${meta.app_version}` : ""}${meta.data_source ? ` from ${meta.data_source}` : ""}. Settings: ${meta.settings}.`,
-      ...partialNotes(view),
+      `ChainTrail trace${account ? ` (${t.chain})` : ""}: ${t.direction} from ${t.seed}`,
+      `Traced amount ${exact(t, t.seedAmount)}. Generated ${meta.generated_at}${meta.app_version ? ` with ChainTrail ${meta.app_version}` : ""}${meta.data_source ? ` from ${meta.data_source}` : ""}. Settings: ${meta.settings}.`,
+      ...partialNotes(t),
       drawnNote,
-      "Leads are leads, not proof. Amounts after mixing are pro-rata shares. Dashed outline: identified by inference. Outer ring: named from a third-party label.",
-      `Largest leads (${leads.length} of ${r.leads.length}; all are in the CSV and JSON exports):`,
+      account
+        ? `Leads are leads, not proof. Amounts after mixing or a swap are allocations under the ${RULE_NAMES[t.rule]} rule${t.rule === "poison" ? " (upper bounds)" : ""}. Dashed outline: identified by inference. Outer ring: named from a third-party label.`
+        : "Leads are leads, not proof. Amounts after mixing are pro-rata shares. Dashed outline: identified by inference. Outer ring: named from a third-party label.",
+      `Largest leads (${leads.length} of ${t.leads.length}; all are in the CSV and JSON exports):`,
       ...leads.map(
         ({ l }, k) =>
-          `${k + 1}. ${formatBtc(l.amount, 8)} BTC (${formatShare(l.amount, r.seed_amount)}): ${l.title}; ${l.confidence} confidence, ${describeClaim(l.claim).kind.toLowerCase()}${l.mixed_in ? ", pro-rata share" : ""}${l.address ? `; ${l.address.value}` : ""}${l.first_time !== null ? `; ${formatUtc(l.first_time)}` : ""}`,
+          `${k + 1}. ${exact(t, l.amount, l.asset)}${account && assetKey(l.asset) !== assetKey(t.seedAsset) ? ` (= ${exact(t, l.equiv)} of the traced amount)` : ""} (${formatShare(l.equiv, t.seedAmount)}): ${l.title}; ${l.confidence} confidence, ${describeClaim(l.claim).kind.toLowerCase()}${isAllocated(t, l) && (account || l.mixed_in) ? `, ${allocationTag(t)}` : ""}${l.address ? `; ${l.address}` : ""}${l.first_time !== null ? `; ${formatUtc(l.first_time)}` : ""}`,
       ),
     ].filter(Boolean);
     const scale = Math.max(1, Math.min(2, img.width / 1200));
@@ -302,7 +363,7 @@ export function exportPng(view: TraceView, dataUrl: string, drawnNote: string): 
     const measure = document.createElement("canvas").getContext("2d");
     if (!measure) return "The image could not be made in this window.";
     const wrapped: { text: string; bold: boolean }[] = [];
-    const partial = new Set(partialNotes(view));
+    const partial = new Set(partialNotes(t));
     lines.forEach((t, k) => {
       const bold = k === 0 || partial.has(t);
       measure.font = font(bold);
@@ -333,6 +394,6 @@ export function exportPng(view: TraceView, dataUrl: string, drawnNote: string): 
     ctx.drawImage(img, 0, head);
     const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
     if (!blob) return "The image could not be made (the graph may be too large); use the CSV or JSON export.";
-    return download(`${baseName(view)}.png`, blob, "image/png");
+    return download(`${baseName(t)}.png`, blob, "image/png");
   })();
 }

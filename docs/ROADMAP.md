@@ -85,6 +85,8 @@ Dates are not committed; quality is.
 - [x] Allocation rules: pro-rata (default), FIFO, LIFO, poison, LIBR (account chains; timeline replay per address and asset, exact integer maths)
 - [x] Account trace engine, forward and backward, with endpoints (labels, contracts, busy wallets), fees, re-arrivals and seed equivalents (ADR-0012)
 - [x] DEX swap decoding (value continues in output token; backward through what was given)
+- [x] UI for Ethereum and Tron: transaction page (every transfer, official/look-alike token check), address page (activity newest first, paged), trace form with asset and allocation rule (Poison marked as an upper bound), swaps drawn as their own step, records/freeze blocks, exports with the asset and rule per row, continuations; one trace model shared with Bitcoin (`lib/model.ts`)
+- [ ] Replace the synthetic Ethereum/Tron UI fixtures with recordings from the real adapters
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)

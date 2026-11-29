@@ -28,6 +28,8 @@
   --n-at_rest: #2d6e8e;
   --n-unexplored: #9aa7b1;
   --n-transaction: #6b4fa0;
+  --n-swap: #2e62b5;
+  --n-origin: #8a6a2a;
   --n-address: #71899b;
 
   --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -63,6 +65,8 @@
     --n-at_rest: #6fb0d2;
     --n-unexplored: #5d6d7b;
     --n-transaction: #a58bd6;
+    --n-swap: #6d9ae6;
+    --n-origin: #c79e4f;
     --n-address: #6f8799;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
     color-scheme: dark;
@@ -1499,4 +1503,132 @@ h1.mono {
 .boot {
   padding: 2rem;
   color: var(--muted);
+}
+
+/* ---- Ethereum and Tron ---------------------------------------------------------------------- */
+
+.status-ok {
+  color: var(--ok);
+}
+
+.status-failed {
+  color: var(--danger);
+}
+
+/* A token that carries a well-known symbol but is not the official contract. */
+.tag-warning {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.asset-tag {
+  overflow-wrap: anywhere;
+}
+
+/* Wide tables scroll on their own on small screens; the page never scrolls sideways. */
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.from-to {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+}
+
+/* A trace whose amounts are upper bounds (the Poison rule). */
+.upper-bound {
+  border-left: 3px solid var(--danger);
+  background: var(--paper);
+  padding: 6px 10px;
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.chain-switch {
+  flex-basis: 100%;
+}
+
+.rule-help {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.transfer-pick {
+  max-width: 100%;
+}
+
+@media (max-width: 900px) {
+  table.ledger.transfers .row-actions,
+  table.ledger.activity .row-actions {
+    white-space: normal;
+  }
+}
+
+/* Wide content (tables, long ids) never widens the page. */
+.page-inner > * {
+  min-width: 0;
+}
+
+/* Small screens: transfer and activity tables become stacked cards. */
+@media (max-width: 700px) {
+  table.ledger.stack,
+  table.ledger.stack tbody,
+  table.ledger.stack tr,
+  table.ledger.stack td {
+    display: block;
+    width: 100%;
+  }
+  table.ledger.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  table.ledger.stack tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.ledger.stack td {
+    border: 0;
+    padding: 2px 0;
+  }
+  table.ledger.stack td.num {
+    text-align: left;
+  }
+  table.ledger.stack td[data-label]::before {
+    content: attr(data-label) " ";
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+}
+
+/* Chain links in the trace form: look like the segmented buttons. */
+.segmented a {
+  padding: 7px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+.segmented a[aria-current="page"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.segmented a:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.trace-form select {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--ink);
+  max-width: 100%;
 }

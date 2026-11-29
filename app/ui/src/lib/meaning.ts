@@ -1,18 +1,11 @@
 // Plain-language meaning of the API's enums: categories, confidence levels, lead kinds
 // and claims. Wording follows docs/TRACING.md: an inference or label is never a fact.
 
-import type {
-  Claim,
-  Confidence,
-  EntityCategory,
-  FlowRole,
-  GraphNode,
-  LeadKind,
-  StopReason,
-} from "../api/types";
+import type { Chain, Claim, Confidence, EntityCategory, FlowRole, LeadKind, NodeKind, StopReason } from "../api/types";
 
 export const CATEGORY_NAMES: Record<EntityCategory, string> = {
   exchange: "Exchange",
+  token_issuer: "Token issuer",
   mixer: "Mixer",
   bridge: "Bridge",
   dex: "Decentralised exchange (DEX)",
@@ -35,6 +28,7 @@ export const CATEGORY_NAMES: Record<EntityCategory, string> = {
 /** Categories in the order the label form lists them. */
 export const CATEGORY_ORDER: EntityCategory[] = [
   "exchange",
+  "token_issuer",
   "swap_service",
   "mixer",
   "bridge",
@@ -105,14 +99,15 @@ export function stopReasonText(stop: StopReason): string {
   }
 }
 
-export function leadKindName(kind: LeadKind): string {
+export function leadKindName(kind: LeadKind, chain: Chain = "bitcoin"): string {
   switch (kind.kind) {
     case "endpoint":
       return "Endpoint";
     case "at_rest":
       return "Funds at rest";
     case "mined":
-      return "Newly mined";
+      // Account chains: tokens newly issued, or credits a history does not show as transfers.
+      return chain === "bitcoin" ? "Newly mined" : "Origin";
     case "unexplored":
       return "Not followed";
   }
@@ -122,8 +117,29 @@ export function leadKindExplanation(
   kind: LeadKind,
   category?: EntityCategory | null,
   direction: "forward" | "backward" = "forward",
+  chain: Chain = "bitcoin",
+  title = "",
 ): string {
   const back = direction === "backward";
+  if (chain !== "bitcoin") {
+    // Ethereum and Tron: addresses hold balances; nothing is "unspent" and nothing is mined.
+    if (kind.kind === "at_rest")
+      return "The traced funds are still held by this address (as of the trace): under the allocation rule, none of its later payments carried them.";
+    if (kind.kind === "mined")
+      return /^Newly issued/.test(title)
+        ? "The tokens were issued (minted) in this transfer: this is where they were created. Nothing earlier can be traced."
+        : "The address paid out more than its history shows it received: the rest came from credits that are not transfers (rewards, withdrawals, bridge or contract credits). The trace cannot follow them further back.";
+    if (kind.kind === "endpoint" && /^Sent to a contract/.test(title))
+      return "The funds were sent to a contract. A contract pools many users' funds, so which of its later payments carried them cannot be told; the trace stops here. A verified contract name, if shown, is a fact about the code, not about who runs it.";
+    if (kind.kind === "endpoint" && category === "token_issuer")
+      return back
+        ? "The tokens came from their issuer's wallet (issued or paid out by the issuer). The issuer keeps records of who received them."
+        : "The funds reached the token's issuer (for example, tokens redeemed or sent back). The issuer keeps records and can be asked who sent them.";
+    if (kind.kind === "endpoint" && /deposit address/.test(title))
+      return back
+        ? "The funds came from a service's deposit address. The trace stops here."
+        : "The funds reached an address that forwards everything it receives to one service wallet: a customer deposit address. The service can be asked who it belongs to.";
+  }
   switch (kind.kind) {
     case "endpoint":
       if (category === "mixer")
@@ -168,7 +184,16 @@ export function roleText(role: FlowRole): string {
 const HEURISTIC_NAMES: Record<string, string> = {
   coinjoin: "CoinJoin detection",
   "service.busy_address": "address activity (busy service wallet)",
+  "service.busy_wallet": "address activity (busy wallet)",
   "allocation.pro_rata": "pro-rata allocation after the funds were mixed",
+  "allocation.pro-rata": "pro-rata allocation after the funds were mixed",
+  "allocation.fifo": "FIFO allocation (first in, first out) after the funds were mixed",
+  "allocation.lifo": "LIFO allocation (last in, first out) after the funds were mixed",
+  "allocation.libr": "LIBR allocation (lowest intermediate balance) after the funds were mixed",
+  "allocation.poison": "the Poison rule (an upper bound) after the funds were mixed",
+  "account.contract": "a contract check (funds sent to a contract are pooled)",
+  "account.deposit_address": "the deposit-address pattern (everything forwarded to one service wallet)",
+  "account.unexplained_credit": "the address's history (a credit without a transfer)",
   "service.tx_shape": "transaction shape (service behaviour)",
   "label.same_wallet": "a label on the same wallet",
 };
@@ -237,6 +262,8 @@ export type NodeStyleKey =
   | "at_rest"
   | "unexplored"
   | "transaction"
+  | "swap"
+  | "origin"
   | "address";
 
 export interface NodeStyleInfo {
@@ -255,7 +282,7 @@ export const NODE_STYLES: Record<NodeStyleKey, NodeStyleInfo> = {
   exchange: { name: "Exchange", description: "Custodial exchange" },
   mining: { name: "Mining", description: "Mining pool or newly mined coins" },
   defi: { name: "DeFi, DEX, bridge or swap", description: "Swap or cross-chain service" },
-  service: { name: "Other known service", description: "Payment processor, wallet, gambling" },
+  service: { name: "Other known service", description: "Payment processor, wallet, gambling, token issuer" },
   unidentified: {
     name: "Unidentified service",
     description: "Detected by behaviour; owner unknown",
@@ -263,6 +290,14 @@ export const NODE_STYLES: Record<NodeStyleKey, NodeStyleInfo> = {
   at_rest: { name: "Funds at rest", description: "Unspent: the funds are still here" },
   unexplored: { name: "Not followed", description: "The trace stopped at a limit" },
   transaction: { name: "Transaction", description: "A transaction shown as one point" },
+  origin: {
+    name: "Origin (issued or credited)",
+    description: "Tokens newly issued here, or credits a history does not show as transfers (rewards, withdrawals)",
+  },
+  swap: {
+    name: "Swap",
+    description: "Traced value exchanged for another asset (a DEX swap); the trace continues in the asset received",
+  },
   address: { name: "Address", description: "Unlabelled address the funds passed through" },
 };
 
@@ -273,14 +308,25 @@ export function categoryStyle(c: EntityCategory): NodeStyleKey | null {
   if (c === "exchange") return "exchange";
   if (c === "mining_pool") return "mining";
   if (c === "defi" || c === "dex" || c === "bridge" || c === "swap_service") return "defi";
-  if (c === "payment_processor" || c === "wallet_service" || c === "gambling") return "service";
+  if (c === "payment_processor" || c === "wallet_service" || c === "gambling" || c === "token_issuer") return "service";
   if (c === "unknown_service") return "unidentified";
   return null; // individual: shown as a plain address with its label text
 }
 
+/** What `nodeStyleKey` needs of a graph node (Bitcoin or account model). */
+export interface StyledNode {
+  /** Account chains have origins (issued or credited funds), not mining. */
+  chain?: Chain;
+  seed: boolean;
+  kind: NodeKind | "swap";
+  category: EntityCategory | null;
+  lead: { kind: LeadKind } | null;
+}
+
 /** How a graph node is drawn. Seed first, then what it is, then what happened there. */
-export function nodeStyleKey(n: GraphNode): NodeStyleKey {
+export function nodeStyleKey(n: StyledNode): NodeStyleKey {
   if (n.seed) return "seed";
+  if (n.kind === "swap") return "swap";
   if (n.category) {
     const s = categoryStyle(n.category);
     if (s) return s;
@@ -292,7 +338,7 @@ export function nodeStyleKey(n: GraphNode): NodeStyleKey {
       case "unexplored":
         return "unexplored";
       case "mined":
-        return "mining";
+        return n.chain && n.chain !== "bitcoin" ? "origin" : "mining";
       case "endpoint":
         break;
     }
