@@ -291,3 +291,33 @@ async fn live_trongrid() {
             .is_empty()
     );
 }
+
+/// Binance deposit address "Target Property 37" (Hamas donations affidavit, 2025): USDT
+/// received from others, so its transaction list gives no TRC-20 heights.
+const DEPOSIT: &str = "TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS";
+
+/// TRC-20 heights from Tronscan's transfer list (one request) equal the heights from one
+/// transaction lookup each.
+#[tokio::test]
+async fn trc20_heights_from_tronscan_match_lookups() {
+    let me = tron(DEPOSIT);
+    let usdt = tron(USDT);
+    let (slow, fs) = api("heights_lookups");
+    let by_lookup = all_pages(&slow, &me, Some(&usdt)).await;
+    let (fast, ff) = api("heights_tronscan");
+    let fast =
+        fast.with_tronscan_heights("apilist.tronscanapi.com", "https://apilist.tronscanapi.com");
+    let by_tronscan = all_pages(&fast, &me, Some(&usdt)).await;
+    let heights = |pages: &[HistoryPage]| -> Vec<(String, u64)> {
+        pages
+            .iter()
+            .flat_map(|p| &p.transfers)
+            .map(|t| (t.tx_hash.clone(), t.block_height))
+            .collect()
+    };
+    assert!(heights(&by_lookup).len() >= TRONSCAN_HEIGHTS_MIN);
+    assert_eq!(heights(&by_lookup), heights(&by_tronscan));
+    assert!(fs.requested("gettransactioninfobyid") >= TRONSCAN_HEIGHTS_MIN);
+    assert_eq!(ff.requested("gettransactioninfobyid"), 0);
+    assert_eq!(ff.requested("token_trc20/transfers"), 1);
+}

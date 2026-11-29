@@ -430,10 +430,11 @@ Each case file quotes the document and states exactly what is and is not verifie
 - **Monero, shielded Zcash:** not traceable. The trace records the entry point.
 - **Off-chain exchanges / instant swappers:** the link between deposit and withdrawal is
   inside the service. Matching by amount and time is reported as *probable* at best.
-- **Tron token histories are slow on the free API:** TronGrid's TRC-20 lists give no block
-  numbers, so each incoming transfer whose block is not in the address's transaction list
-  costs one lookup (about 3 a second). A first trace through busy Tron addresses can take
-  minutes; the local cache makes repeats instant.
+- **Tron token histories cost extra requests on the free APIs:** TronGrid's TRC-20 lists
+  give no block numbers, so the heights of incoming transfers come from Tronscan's transfer
+  list (50 a request, about 1 a second) and, where Tronscan does not list them, one lookup
+  each (about 2 a second). A first trace through busy Tron addresses can still take a
+  minute or more; the local cache makes repeats instant.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

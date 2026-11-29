@@ -63,10 +63,16 @@ pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
 /// `tx` and the tip; Tronscan cannot page history). `account` asks Tronscan first: it
-/// counts activity exactly, TronGrid only up to one page.
+/// counts activity exactly, TronGrid only up to one page. TronGrid takes TRC-20 rows' block
+/// heights from Tronscan's transfer list (50 a request instead of one lookup each).
 pub fn tron_provider(http: HttpClient) -> FallbackAccount {
     FallbackAccount::new(vec![
-        Box::new(TronGrid::mainnet(http.clone())),
+        Box::new(
+            TronGrid::mainnet(http.clone()).with_tronscan_heights(
+                "apilist.tronscanapi.com",
+                "https://apilist.tronscanapi.com",
+            ),
+        ),
         Box::new(Tronscan::mainnet(http)),
     ])
     .with_account_order(&[1, 0])

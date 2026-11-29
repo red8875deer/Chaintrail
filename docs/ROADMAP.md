@@ -94,7 +94,7 @@ Dates are not committed; quality is.
 - [x] Real Tron UI fixtures (Hamas case: transaction, trace, address) in mock mode and the browser checks
 - [ ] Real swap, Poison and backward account traces as UI fixtures (synthetic fixtures cover them today)
 - [ ] Token balances on the address page (the freeze block re-checks only the native balance)
-- [ ] Faster Tron token histories (TRC-20 lists give no block numbers: one lookup per incoming transfer)
+- [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
 - [ ] Rule-independent lower bound for amounts after dust or address-poisoning deposits (they make every later amount an allocation today)
 
 ## Phase 5: Cross-chain and reports
