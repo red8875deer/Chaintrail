@@ -138,6 +138,10 @@ describe("rules and origins", () => {
     const t = fromAccount(ethPoison as unknown as AccountTraceView);
     expect(t.rule).toBe("poison");
     expect(t.leads.every((l) => isAllocated(t, l))).toBe(true);
+    // No amount of a Poison trace is presented as an on-chain fact (the report calls some so).
+    const view = ethPoison as unknown as AccountTraceView;
+    expect(view.report.leads.some((l) => l.claim.kind === "fact")).toBe(true);
+    expect(t.leads.every((l) => l.claim.kind !== "fact" && l.confidence !== "certain")).toBe(true);
     // Upper bounds: the amounts in the seed asset are more than their seed equivalents.
     const same = t.leads.filter((l) => assetKey(l.asset) === assetKey(t.seedAsset));
     expect(same.reduce((s, l) => s + l.amount, 0n)).toBeGreaterThan(same.reduce((s, l) => s + l.equiv, 0n));

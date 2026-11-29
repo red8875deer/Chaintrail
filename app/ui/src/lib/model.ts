@@ -412,23 +412,40 @@ export function fromAccount(view: AccountTraceView): Trace {
   const seedHash = seedParts?.[1] ?? "";
   const recipient = seedParts?.[2] ?? "";
 
-  const leads: MLead[] = r.leads.map((l) => ({
-    kind: l.kind,
-    title: l.title,
-    category: l.category,
-    address: addr(l.address),
-    via: addr(l.via),
-    txid: l.tx_hash,
-    mixed_in: l.mixed_in ?? null,
-    asset: asset(l.asset),
-    amount: big(l.amount),
-    equiv: big(l.seed_equivalent),
-    first_time: l.first_time,
-    hops: l.hops,
-    confidence: l.confidence,
-    claim: l.claim,
-    path: l.path,
-  }));
+  // Poison: every amount is an upper bound (ADR-0012), whatever the report says about the
+  // funds being mixed. An amount the report calls an on-chain fact is shown as what it is.
+  const poison = r.config.rule === "poison";
+  const claimOf = (c: Claim): Claim =>
+    poison && c.kind === "fact"
+      ? {
+          kind: "inference",
+          heuristic: "allocation.poison",
+          confidence: "medium",
+          evidence: [
+            "Poison rule: every payment made while traced funds were held counts as fully traced, so this amount is an upper bound, not an on-chain fact",
+          ],
+        }
+      : c;
+  const leads: MLead[] = r.leads.map((l) => {
+    const claim = claimOf(l.claim);
+    return {
+      kind: l.kind,
+      title: l.title,
+      category: l.category,
+      address: addr(l.address),
+      via: addr(l.via),
+      txid: l.tx_hash,
+      mixed_in: l.mixed_in ?? null,
+      asset: asset(l.asset),
+      amount: big(l.amount),
+      equiv: big(l.seed_equivalent),
+      first_time: l.first_time,
+      hops: l.hops,
+      confidence: claim === l.claim ? l.confidence : "medium",
+      claim,
+      path: l.path,
+    };
+  });
 
   // Swaps, and the edges they replace.
   const swaps = findSwaps(view);
