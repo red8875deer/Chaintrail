@@ -1959,12 +1959,6 @@ ethereum = [
 ]
 
 [[group]]
-entity = "compound_Base200bps_Slope2000bps_Jump8000bps_Kink90"
-ethereum = [
-    "0x40c0c2c565335fa9c4235ac8e1cbfe2c97bac13a",
-]
-
-[[group]]
 entity = "compound_Base200bps_Slope222bps_Kink90_Jump40"
 ethereum = [
     "0x5562024784cc914069d67d89a28e3201bf7b57e7",
@@ -3617,21 +3611,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_AdminImpl42"
-ethereum = [
-    "0x078d400c1a723b792de8afe240bf039b7069ac39",
-]
-
-[[group]]
 entity = "dydx_CanonicalOrders1"
 ethereum = [
     "0xcd81398895bea7ad9eff273aeffc41a9d83b4dad",
-]
-
-[[group]]
-entity = "dydx_CanonicalOrders42"
-ethereum = [
-    "0x103993ff75159f2bf40566dbf92a686df3f7a5e8",
 ]
 
 [[group]]
@@ -3647,21 +3629,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_DaiPriceOracle42"
-ethereum = [
-    "0x6ee01435d5590992f037335a053b4b617947db42",
-]
-
-[[group]]
 entity = "dydx_DoubleExponentInterestSetter1"
 ethereum = [
     "0x0eed07ced0c8c36d4a5bff44f2536422bb09be45",
-]
-
-[[group]]
-entity = "dydx_DoubleExponentInterestSetter42"
-ethereum = [
-    "0x05e63c09cb4449a8f3d3e1642b3bdf193d1373e0",
 ]
 
 [[group]]
@@ -3671,21 +3641,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_Expiry42"
-ethereum = [
-    "0xa73245cadcaca4d96498f7d88ecf9709d84cf002",
-]
-
-[[group]]
 entity = "dydx_ExpiryV21"
 ethereum = [
     "0x739a1df6725657f6a16dc2d5519dc36fd7911a12",
-]
-
-[[group]]
-entity = "dydx_ExpiryV242"
-ethereum = [
-    "0x4f1d5f59fbab20750266ea173267f3380e449f05",
 ]
 
 [[group]]
@@ -3695,21 +3653,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_LimitOrders42"
-ethereum = [
-    "0x0aab13e14f221415efda4e4fabfb04b5c2f9f529",
-]
-
-[[group]]
 entity = "dydx_LiquidatorProxyV1ForSoloMargin1"
 ethereum = [
     "0xd4b6cd147ad8a0d5376b6fdba85fe8128c6f0686",
-]
-
-[[group]]
-entity = "dydx_LiquidatorProxyV1ForSoloMargin42"
-ethereum = [
-    "0x3074eb0091efadbbe4722a591c054bf6d83afe05",
 ]
 
 [[group]]
@@ -3719,21 +3665,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_OperationImpl42"
-ethereum = [
-    "0xcfa0451d8d1f08504fa44a6f72d00f455b858a1d",
-]
-
-[[group]]
 entity = "dydx_PayableProxyForSoloMargin1"
 ethereum = [
     "0xa8b39829ce2246f89b31c013b8cde15506fb9a76",
-]
-
-[[group]]
-entity = "dydx_PayableProxyForSoloMargin42"
-ethereum = [
-    "0x2b005af087bb14e3887a8572807095404796105a",
 ]
 
 [[group]]
@@ -3743,21 +3677,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_PolynomialInterestSetter42"
-ethereum = [
-    "0xe3e777529824f0394a4f9e9dc7f6970d38850d0e",
-]
-
-[[group]]
 entity = "dydx_Refunder1"
 ethereum = [
     "0x7454df5d0758d4e7a538c3acf4841fa9137f0f74",
-]
-
-[[group]]
-entity = "dydx_Refunder42"
-ethereum = [
-    "0x6d23ef7eac5d4ad14597d2ebb1d28ef5e2df68c6",
 ]
 
 [[group]]
@@ -3773,21 +3695,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_SignedOperationProxy42"
-ethereum = [
-    "0x321b86ed5df4eb8614721800413b5740357b1103",
-]
-
-[[group]]
 entity = "dydx_SoloMargin1"
 ethereum = [
     "0x1e0447b19bb6ecfdae1e4ae1694b0c3659614e4e",
-]
-
-[[group]]
-entity = "dydx_SoloMargin42"
-ethereum = [
-    "0x4ec3570cadaaee08ae384779b0f3a45ef85289de",
 ]
 
 [[group]]
@@ -3797,45 +3707,15 @@ ethereum = [
 ]
 
 [[group]]
-entity = "dydx_StopLimitOrders42"
-ethereum = [
-    "0x6600d9321f760e63434c63de0657121301b57276",
-]
-
-[[group]]
-entity = "dydx_TestInterestSetter42"
-ethereum = [
-    "0x1e5b6e89b4d10ee850e1893efc587353149790c4",
-]
-
-[[group]]
-entity = "dydx_TestPriceOracle42"
-ethereum = [
-    "0xab33e884ec8fed4f5867246e4300228f3d666561",
-]
-
-[[group]]
 entity = "dydx_UsdcPriceOracle1"
 ethereum = [
     "0x52f1c952a48a4588f9ae615d38cfdbf8df036e60",
 ]
 
 [[group]]
-entity = "dydx_UsdcPriceOracle42"
-ethereum = [
-    "0xc53b68ba1c717df9a077d2a67cc87563d95b181c",
-]
-
-[[group]]
 entity = "dydx_WethPriceOracle1"
 ethereum = [
     "0xe852877d3cdbc8fb469208cb318c346bacc51c5c",
-]
-
-[[group]]
-entity = "dydx_WethPriceOracle42"
-ethereum = [
-    "0x9018629372e73c727495ae23af6ecdbd622fc855",
 ]
 
 [[group]]
@@ -5085,63 +4965,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "instadapp_polygon-v1-InstaAccount"
-ethereum = [
-    "0xa7c805e4ad4e7b51d2a1eb442b2014a9b63d3703",
-]
-
-[[group]]
-entity = "instadapp_polygon-v1-InstaConnectors"
-ethereum = [
-    "0x3254ce8f5b1c82431b8f21df01918342215825c2",
-]
-
-[[group]]
-entity = "instadapp_polygon-v1-InstaMemory"
-ethereum = [
-    "0x6c7256cf7c003dd85683339f75dde9971f98f2fd",
-]
-
-[[group]]
 entity = "instadapp_Polygon-v2-InstaAccountV2"
 ethereum = [
     "0x28846f4051eb05594b3ff9de76b7b5bf00431155",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaConnectorsV2"
-ethereum = [
-    "0x2a00684bfab9717c21271e0751bccb7d2d763c88",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaConnectorsV2Proxy"
-ethereum = [
-    "0x01fef4d2b513c9f69e34b2f93ef707fa9ff60109",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaDefaultImplementation"
-ethereum = [
-    "0x2240770bec8cb22ed716f2dccc4f24980a904bc5",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaImplementationM1"
-ethereum = [
-    "0x4aec8c5b1cf3498bef061e13d8e7f646feeb7029",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaImplementationM2"
-ethereum = [
-    "0x2638c8950e04ef002d083f62aeaa10ee32f1ae60",
-]
-
-[[group]]
-entity = "instadapp_polygon-v2-InstaImplementations"
-ethereum = [
-    "0x39d3d5e7c11d61e072511485878dd84711c19d4a",
 ]
 
 [[group]]
@@ -5202,12 +5028,6 @@ ethereum = [
 entity = "maker_DSR_MANAGER"
 ethereum = [
     "0x373238337bfe1146fb49989fc222523f83081ddb",
-]
-
-[[group]]
-entity = "maker_FAUCET"
-ethereum = [
-    "0x0000000000000000000000000000000000000000",
 ]
 
 [[group]]
