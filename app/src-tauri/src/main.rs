@@ -86,6 +86,14 @@ async fn account_tx(service: State<'_, AppService>, req: AccountTxRequest) -> Re
 }
 
 #[tauri::command]
+async fn account_address(
+    service: State<'_, AppService>,
+    req: AccountAddressRequest,
+) -> Res<AccountAddressView> {
+    service.account_address(req).await
+}
+
+#[tauri::command]
 async fn btc_address(service: State<'_, AppService>, req: AddressRequest) -> Res<AddressView> {
     service.btc_address(req).await
 }
@@ -349,6 +357,7 @@ fn main() {
             btc_tx,
             btc_trace,
             account_tx,
+            account_address,
             account_trace,
             label_lookup,
             label_packs,

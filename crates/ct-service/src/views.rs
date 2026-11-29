@@ -364,7 +364,7 @@ pub struct AddressTransferView {
     pub tx_hash: String,
     pub block_height: u64,
     pub time: u64,
-    /// "in" or "out" for this address.
+    /// "in", "out" or "self" (the address paid itself) for this address.
     pub direction: String,
     pub counterparty: String,
     pub counterparty_label: Option<LabelView>,

@@ -327,6 +327,10 @@ async fn api(
             Ok(r) => s.account_tx(r).await.and_then(json),
             Err(e) => Err(e),
         },
+        "account_address" => match parse(&body) {
+            Ok(r) => s.account_address(r).await.and_then(json),
+            Err(e) => Err(e),
+        },
         "account_trace" => match parse(&body) {
             Ok(r) => {
                 let id = headers

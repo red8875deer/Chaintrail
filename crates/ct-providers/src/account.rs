@@ -39,6 +39,11 @@ pub trait AccountProvider: Send + Sync {
 
     /// A transaction with every value movement in it (native, internal and token transfers).
     async fn tx(&self, hash: &str) -> Result<AccountTx>;
+
+    /// One page of the address's movements of every asset (native, internal and token
+    /// transfers), **newest first**, for showing its activity. Pass the previous page's `next`
+    /// to continue. Fees are not needed here (leave `fees` empty).
+    async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage>;
 }
 
 /// Validate a transaction hash for `chain` and return it normalised: Ethereum `0x` + 64

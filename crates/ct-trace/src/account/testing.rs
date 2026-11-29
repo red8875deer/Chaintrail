@@ -273,6 +273,31 @@ impl AccountProvider for MemoryAccount {
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
     }
+
+    async fn recent(
+        &self,
+        address: &Address,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        self.count("recent");
+        self.fail(address)?;
+        let mut items: Vec<Transfer> = self
+            .txs
+            .iter()
+            .filter(|t| t.success)
+            .flat_map(|t| &t.transfers)
+            .filter(|x| &x.from == address || &x.to == address)
+            .cloned()
+            .collect();
+        items.sort_by_key(|t| std::cmp::Reverse(t.position()));
+        let start: usize = cursor.map(|c| c.parse().expect("cursor")).unwrap_or(0);
+        let end = (start + self.page).min(items.len());
+        Ok(HistoryPage {
+            next: (end < items.len()).then(|| end.to_string()),
+            transfers: items.drain(start.min(end)..end).collect(),
+            fees: Vec::new(),
+        })
+    }
 }
 
 /// Everything an account trace fetched, so it can be replayed offline (golden tests, bug
@@ -366,6 +391,15 @@ impl AccountProvider for AccountRecorder<'_> {
             .insert(hash.to_string(), t.clone());
         Ok(t)
     }
+
+    async fn recent(
+        &self,
+        address: &Address,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        // Traces never ask for an address's activity; nothing to record.
+        self.inner.recent(address, cursor).await
+    }
 }
 
 /// Serves exactly what an [`AccountRecording`] holds; anything else is "not found".
@@ -426,6 +460,16 @@ impl AccountProvider for AccountReplay {
             .get(hash)
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(hash.to_string()))
+    }
+
+    async fn recent(
+        &self,
+        _address: &Address,
+        _cursor: Option<&str>,
+    ) -> Result<HistoryPage, ProviderError> {
+        Err(ProviderError::Unsupported(
+            "a recording holds no address activity".into(),
+        ))
     }
 }
 
