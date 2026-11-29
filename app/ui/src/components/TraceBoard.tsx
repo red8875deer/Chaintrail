@@ -13,6 +13,7 @@ import { DetailsPanel } from "./DetailsPanel";
 import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
 import { Legend } from "./Legend";
+import { type Saveable, SaveToCase } from "./SaveToCase";
 
 /** What the investigator had on screen for a trace, kept in its history entry. */
 export interface ViewState {
@@ -52,6 +53,10 @@ export function TraceBoard(props: {
   restore: ViewState | null;
   /** Trace again with a lower minimum branch size. */
   onLowerMinimum?: () => void;
+  /** The trace on screen as it can be saved into a case (live traces only). */
+  save?: Saveable | null;
+  /** Shown above the leads (a saved trace's record, say). */
+  header?: ReactNode;
 }) {
   const { trace, running } = props;
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
@@ -76,11 +81,15 @@ function Board({
   error,
   restore,
   onLowerMinimum,
+  save,
+  header,
 }: {
   trace: Trace;
   error: unknown;
   restore: ViewState | null;
   onLowerMinimum?: () => void;
+  save?: Saveable | null;
+  header?: ReactNode;
 }) {
   const initial = useMemo(() => {
     if (restore)
@@ -416,6 +425,7 @@ function Board({
           />
         </div>
         <div className="side-scroll" tabIndex={-1}>
+          {header}
           {error ? <ErrorBox error={error} /> : null}
           {partial.length > 0 && (
             <div className="partial-banner" role="note">
@@ -457,6 +467,7 @@ function Board({
             >
               Save graph (PNG)
             </button>
+            {save && <SaveToCase save={save} />}
           </div>
           {saved && (
             <p className="small saved-note" role="status">

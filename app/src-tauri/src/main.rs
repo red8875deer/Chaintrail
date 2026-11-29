@@ -273,11 +273,132 @@ async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpda
     service.update_ofac().await
 }
 
+// Case files (ADR-0013). Async, so reading and writing a large saved trace never holds up
+// the window.
+use ct_service::cases::{
+    CaseAddTraceRequest, CaseAnnotateRequest, CaseCreateRequest, CaseExport, CaseFile,
+    CaseIdRequest, CaseImportRequest, CaseListView, CaseTraceRequest, CaseTraceView,
+    CaseUpdateRequest, CaseUpdateTraceRequest,
+};
+
+#[tauri::command]
+async fn case_list(service: State<'_, AppService>, req: Empty) -> Res<CaseListView> {
+    let _ = req;
+    service.case_list()
+}
+
+#[tauri::command]
+async fn case_create(service: State<'_, AppService>, req: CaseCreateRequest) -> Res<CaseFile> {
+    service.case_create(req)
+}
+
+#[tauri::command]
+async fn case_get(service: State<'_, AppService>, req: CaseIdRequest) -> Res<CaseFile> {
+    service.case_get(req)
+}
+
+#[tauri::command]
+async fn case_update(service: State<'_, AppService>, req: CaseUpdateRequest) -> Res<CaseFile> {
+    service.case_update(req)
+}
+
+#[tauri::command]
+async fn case_delete(service: State<'_, AppService>, req: CaseIdRequest) -> Res<()> {
+    service.case_delete(req)
+}
+
+#[tauri::command]
+async fn case_add_trace(
+    service: State<'_, AppService>,
+    req: CaseAddTraceRequest,
+) -> Res<CaseFile> {
+    service.case_add_trace(req)
+}
+
+#[tauri::command]
+async fn case_trace(service: State<'_, AppService>, req: CaseTraceRequest) -> Res<CaseTraceView> {
+    service.case_trace(req)
+}
+
+#[tauri::command]
+async fn case_update_trace(
+    service: State<'_, AppService>,
+    req: CaseUpdateTraceRequest,
+) -> Res<CaseFile> {
+    service.case_update_trace(req)
+}
+
+#[tauri::command]
+async fn case_remove_trace(
+    service: State<'_, AppService>,
+    req: CaseTraceRequest,
+) -> Res<CaseFile> {
+    service.case_remove_trace(req)
+}
+
+#[tauri::command]
+async fn case_annotate(service: State<'_, AppService>, req: CaseAnnotateRequest) -> Res<CaseFile> {
+    service.case_annotate(req)
+}
+
+#[tauri::command]
+async fn case_export(service: State<'_, AppService>, req: CaseIdRequest) -> Res<CaseExport> {
+    service.case_export(req)
+}
+
+#[tauri::command]
+async fn case_import(service: State<'_, AppService>, req: CaseImportRequest) -> Res<CaseFile> {
+    service.case_import(req)
+}
+
 /// An export to save: the suggested file name and its bytes.
 #[derive(Debug, Deserialize)]
 struct SaveRequest {
     name: String,
     bytes: Vec<u8>,
+}
+
+/// A case to export: its id and the suggested file name.
+#[derive(Debug, Deserialize)]
+struct CaseSaveRequest {
+    id: String,
+    name: String,
+}
+
+/// Export a case to a file the investigator chooses (a save dialog, opening in Downloads).
+/// Written here, so a large case never crosses to the page and back as bytes. Returns the
+/// path written, or `None` if the dialog was cancelled.
+#[tauri::command]
+async fn save_case_export(
+    app: tauri::AppHandle,
+    service: State<'_, AppService>,
+    req: CaseSaveRequest,
+) -> Result<Option<String>, ServiceError> {
+    let bundle = service.case_export(CaseIdRequest { id: req.id })?;
+    let json = serde_json::to_vec(&bundle).map_err(|e| ServiceError::internal(e.to_string()))?;
+    let name = std::path::Path::new(&req.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("chaintrail-case.json")
+        .to_string();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_file_name(&name)
+        .add_filter("JSON", &["json"]);
+    if let Ok(dir) = app.path().download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| ServiceError::internal(e.to_string()))?;
+    std::fs::write(&path, json).map_err(|e| {
+        ServiceError::internal(format!("could not save {}: {e}", path.display()))
+    })?;
+    Ok(Some(path.display().to_string()))
 }
 
 /// Save an export where the investigator chooses (a save dialog, opening in Downloads).
@@ -350,6 +471,7 @@ fn main() {
         .manage(TraceRuns::default())
         .invoke_handler(tauri::generate_handler![
             save_export,
+            save_case_export,
             trace_stop,
             status,
             resolve,
@@ -362,7 +484,19 @@ fn main() {
             label_lookup,
             label_packs,
             label_add,
-            update_ofac
+            update_ofac,
+            case_list,
+            case_create,
+            case_get,
+            case_update,
+            case_delete,
+            case_add_trace,
+            case_trace,
+            case_update_trace,
+            case_remove_trace,
+            case_annotate,
+            case_export,
+            case_import
         ])
         .run(tauri::generate_context!())
         .expect("error while running ChainTrail");

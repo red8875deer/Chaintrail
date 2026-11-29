@@ -27,72 +27,16 @@ pub fn load_index(extra: Option<&Path>) -> Result<(LabelIndex, Vec<String>)> {
     Ok((index, problems))
 }
 
-/// Write `contents` to `path` so that readers see the old file or the new one, never half
-/// of one: a temporary file in the same folder, synced, then renamed over it. The previous
-/// version is kept as `<name>.bak`.
-pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("labels");
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        if let Err(e) = f.write_all(contents.as_bytes()).and_then(|_| f.sync_all()) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-    }
-    if path.exists() {
-        let _ = std::fs::copy(path, dir.join(format!("{name}.bak")));
-    }
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
+use crate::fsutil::FileLock;
+pub use crate::fsutil::write_atomic;
 
 /// Holds `<path>.lock` while a label file is read, changed and written, so two writers (two
-/// windows, the app and the CLI) never lose each other's labels. A lock left by a crash is
-/// taken over after 30 seconds.
-struct FileLock(PathBuf);
-
-impl FileLock {
-    fn acquire(path: &Path) -> Result<Self> {
-        let lock = path.with_extension("toml.lock");
-        for _ in 0..100 {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock)
-            {
-                Ok(_) => return Ok(FileLock(lock)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = std::fs::metadata(&lock)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > std::time::Duration::from_secs(30));
-                    if stale {
-                        let _ = std::fs::remove_file(&lock);
-                    } else {
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(ServiceError::internal(
-            "the labels file is busy (another ChainTrail window is saving); try again",
-        ))
-    }
-}
-
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+/// windows, the app and the CLI) never lose each other's labels.
+fn lock_labels(path: &Path) -> Result<FileLock> {
+    FileLock::acquire(
+        path.with_extension("toml.lock"),
+        "the labels file is busy (another ChainTrail window is saving); try again",
+    )
 }
 
 /// Add a label to the user's own pack in `dir` and return the file written.
@@ -152,7 +96,7 @@ pub fn add_user_label(
     }
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{USER_PACK_ID}.toml"));
-    let _lock = FileLock::acquire(&path)?;
+    let _lock = lock_labels(&path)?;
     let mut pack = match std::fs::read_to_string(&path) {
         Ok(text) => PackFile::parse(&text, &path.display().to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => PackFile {
@@ -183,7 +127,7 @@ pub fn add_user_label(
     group.push(address);
     pack.groups.push(group);
     pack.labels()?; // validate before writing
-    write_atomic(&path, &pack.to_toml())?;
+    write_atomic(&path, pack.to_toml())?;
     Ok(path)
 }
 
@@ -194,8 +138,8 @@ pub fn write_ofac_pack(xml: &str, out: &Path) -> Result<(PackFile, OfacStats)> {
         std::fs::create_dir_all(parent)?;
     }
     // Under the same lock as label edits: two updates at once never interleave.
-    let _lock = FileLock::acquire(out)?;
-    write_atomic(out, &pack.to_toml())?;
+    let _lock = lock_labels(out)?;
+    write_atomic(out, pack.to_toml())?;
     Ok((pack, stats))
 }
 

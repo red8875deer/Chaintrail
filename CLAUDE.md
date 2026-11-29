@@ -31,7 +31,8 @@ next session can continue without re-deriving context.
 - `tools/import_official.py` – regenerates Ethereum/Tron packs from official protocol sources
   (DEX, bridge, mixer contracts; USDT issuer from the ledger); `tools/label_addresses.py` is
   their shared address checks (EIP-55, Base58Check)
-- `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract
+- `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract; `cases.rs` keeps
+  case files (ADR-0013) in `<app data>/cases`
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
   by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
@@ -60,7 +61,7 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
-(cd app/ui && npm run e2e)            # graph browser checks on recorded traces (after build)
+(cd app/ui && npm run e2e)            # graph and case-file browser checks on recorded traces (after build)
 (cd app/ui && npm run dev)            # http://localhost:5173/#token=devtoken (proxies /api to 7979)
 http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
 cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings

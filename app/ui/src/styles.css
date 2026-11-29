@@ -1632,3 +1632,99 @@ h1.mono {
   color: var(--ink);
   max-width: 100%;
 }
+
+/* ---- case files (ADR-0013) ---------------------------------------------------------------- */
+
+.current-case {
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--amber);
+  border-radius: var(--radius-s);
+  color: var(--ink);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.current-case:hover {
+  border-color: var(--trail);
+}
+
+.save-to-case {
+  flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+}
+
+.note-editor {
+  display: grid;
+  gap: 6px;
+}
+
+.note-editor textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+/* The investigator's own words: marked as theirs, apart from labels and inferences. */
+.own-note {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--amber);
+  background: var(--amber-wash);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+}
+
+.own-note-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.own-note-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.case-traces,
+.case-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.case-trace,
+.case-note {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-m);
+}
+
+.case-trace p,
+.case-note p {
+  margin: 0;
+}
+
+.saved-trace-bar {
+  align-items: center;
+}
+
+.saved-record {
+  overflow-wrap: anywhere;
+}

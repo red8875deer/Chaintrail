@@ -29,6 +29,9 @@ pub const TOKEN_HEADER: &str = "x-chaintrail-token";
 /// Names a running trace so the page can ask for its progress or stop it.
 pub const TRACE_ID_HEADER: &str = "x-chaintrail-trace-id";
 
+/// Largest request body: a case export with several large traces.
+const MAX_BODY: usize = 256 * 1024 * 1024;
+
 /// A trace in progress: its latest progress, and the flag that stops it.
 struct TraceRun {
     stop: AtomicBool,
@@ -103,8 +106,11 @@ pub fn router(service: AppService, token: String, ui_dir: Option<PathBuf>) -> Ro
         token,
         traces: Mutex::new(HashMap::new()),
     });
+    // Saving a large trace into a case, or importing a case, sends the whole result (axum's
+    // default limit is 2 MiB).
     let api = Router::new()
         .route("/api/{command}", post(api))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .with_state(state);
     let app = match ui_dir {
         Some(dir) => {
@@ -378,6 +384,25 @@ async fn api(
             Err(e) => Err(e),
         },
         "update_ofac" => s.update_ofac().await.and_then(json),
+        // Case files (ADR-0013).
+        "case_list" => s.case_list().and_then(json),
+        "case_create" => parse(&body).and_then(|r| s.case_create(r)).and_then(json),
+        "case_get" => parse(&body).and_then(|r| s.case_get(r)).and_then(json),
+        "case_update" => parse(&body).and_then(|r| s.case_update(r)).and_then(json),
+        "case_delete" => parse(&body).and_then(|r| s.case_delete(r)).and_then(json),
+        "case_add_trace" => parse(&body)
+            .and_then(|r| s.case_add_trace(r))
+            .and_then(json),
+        "case_trace" => parse(&body).and_then(|r| s.case_trace(r)).and_then(json),
+        "case_update_trace" => parse(&body)
+            .and_then(|r| s.case_update_trace(r))
+            .and_then(json),
+        "case_remove_trace" => parse(&body)
+            .and_then(|r| s.case_remove_trace(r))
+            .and_then(json),
+        "case_annotate" => parse(&body).and_then(|r| s.case_annotate(r)).and_then(json),
+        "case_export" => parse(&body).and_then(|r| s.case_export(r)).and_then(json),
+        "case_import" => parse(&body).and_then(|r| s.case_import(r)).and_then(json),
         other => Err(ServiceError::new(
             ErrorKind::NotFound,
             format!("unknown command: {other}"),
@@ -394,6 +419,7 @@ async fn api(
                 ErrorKind::Cancelled => {
                     StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_REQUEST)
                 }
+                ErrorKind::Conflict => StatusCode::CONFLICT,
                 ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (status, axum::Json(e)).into_response()
@@ -548,5 +574,83 @@ mod tests {
         ] {
             assert!(!is_local_name(bad), "{bad}");
         }
+    }
+
+    /// Cases go through the same API: a large trace fits in a request, and a note changed in
+    /// another window is a 409 Conflict, not a silent overwrite.
+    #[tokio::test]
+    async fn cases_over_the_api() {
+        let cases = std::env::temp_dir().join(format!(
+            "ct-serve-cases-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let t1 = tx(
+            &txid(1),
+            100,
+            &[(&txid(900), 0, &addr(1), 100_010_000)],
+            &[(&addr(2), 100_000_000)],
+        );
+        let service = AppService::with_provider(
+            Box::new(MemoryBitcoin::new([t1])),
+            ServiceConfig {
+                cases: Some(cases.clone()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let token = new_token().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = router(service, token.clone(), None);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let t = Some(token.as_str());
+
+        let (status, body) = post(&base, "case_create", t, r#"{"title":"Case"}"#).await;
+        assert_eq!(status, 200, "{body}");
+        let id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let request = serde_json::json!({ "txid": txid(1), "direction": "forward", "min_sats": 1, "check_addresses": false });
+        let (status, trace) = post(&base, "btc_trace", t, &request.to_string()).await;
+        assert_eq!(status, 200, "{trace}");
+        // Padded past axum's default 2 MiB limit (unknown fields are kept as they are).
+        let mut view: Value = serde_json::from_str(&trace).unwrap();
+        view["padding"] = Value::String("x".repeat(3 * 1024 * 1024));
+        let add =
+            serde_json::json!({ "id": id, "kind": "bitcoin", "request": request, "view": view });
+        let (status, body) = post(&base, "case_add_trace", t, &add.to_string()).await;
+        assert_eq!(status, 200, "{}", &body[..body.len().min(300)]);
+        let (status, body) = post(
+            &base,
+            "case_trace",
+            t,
+            &serde_json::json!({ "id": id, "trace": "t1" }).to_string(),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["view"], view);
+
+        let notes = |text: &str, previous: &str| {
+            serde_json::json!({ "id": id, "notes": text, "previous_notes": previous }).to_string()
+        };
+        assert_eq!(post(&base, "case_update", t, &notes("a", "")).await.0, 200);
+        let (status, body) = post(&base, "case_update", t, &notes("b", "")).await;
+        assert_eq!(status, 409, "{body}");
+        assert!(body.contains("\"conflict\""), "{body}");
+        // The token is needed here too.
+        assert_eq!(post(&base, "case_list", None, "{}").await.0, 401);
+        let (status, body) = post(&base, "case_list", t, "{}").await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["cases"][0]["traces"],
+            1
+        );
+        let _ = std::fs::remove_dir_all(&cases);
     }
 }

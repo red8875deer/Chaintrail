@@ -23,6 +23,12 @@ It produces:
    counts toward that endpoint, e.g. a small test payment before the main deposit. No extra
    lookups are made for small amounts.
 4. **The graph:** every hop, for visual review.
+5. **A record of what it was made with** (`data`): the app version, the data source, whether
+   the local cache was used, the chain tip when the trace finished (nothing it read is in a
+   later block; cached spend status can be up to the cache's lifetime older) and the label
+   data: the SHA3-256 of every label pack file and one digest over all of them. Saved traces
+   (ADR-0013) and every export carry it, so a trace says exactly which chain data and label
+   data it reflects.
 
 ## 2. Endpoints (where tracing stops)
 

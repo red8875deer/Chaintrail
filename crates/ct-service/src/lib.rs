@@ -3,7 +3,9 @@
 //! One method per UI command, each taking a request struct and returning a view struct
 //! (`views.rs`). Both front ends call exactly these methods, so they behave identically.
 
+pub mod cases;
 pub mod error;
+mod fsutil;
 pub mod labels;
 pub mod views;
 
@@ -31,6 +33,8 @@ pub struct ServiceConfig {
     pub no_cache: bool,
     /// Extra folder of label packs.
     pub extra_labels: Option<PathBuf>,
+    /// Folder of case files; `None` uses `cases` in the app's data folder.
+    pub cases: Option<PathBuf>,
 }
 
 pub struct AppService {
@@ -41,6 +45,7 @@ pub struct AppService {
     config: ServiceConfig,
     cache_path: Option<PathBuf>,
     warnings: RwLock<Vec<String>>,
+    cases: Option<cases::CaseStore>,
 }
 
 impl AppService {
@@ -104,6 +109,11 @@ impl AppService {
         cache_path: Option<PathBuf>,
     ) -> Result<Self> {
         let (index, problems) = labels::load_index(config.extra_labels.as_deref())?;
+        let cases = config
+            .cases
+            .clone()
+            .or_else(|| Some(ct_store::app_data_dir()?.join("cases")))
+            .map(cases::CaseStore::new);
         Ok(AppService {
             provider,
             accounts: Vec::new(),
@@ -111,6 +121,7 @@ impl AppService {
             config,
             cache_path,
             warnings: RwLock::new(problems),
+            cases,
         })
     }
 
@@ -391,14 +402,20 @@ impl AppService {
         let report =
             ct_trace::trace_bitcoin(&provider, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::graph::build(&report);
-        let generated_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let generated_at = now_secs();
+        let data = TraceData {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            chain: Chain::Bitcoin,
+            source: self.provider.name().to_string(),
+            tip_height: self.provider.tip_height().await.ok(),
+            cached: self.cache_path.is_some(),
+            labels: self.label_data(&labels),
+        };
         Ok(TraceView {
             report,
             graph,
             generated_at,
+            data: Some(data),
         })
     }
 
@@ -532,7 +549,14 @@ impl AppService {
     ) -> Result<AccountTraceView> {
         let p = self.account_provider(req.chain)?;
         let stoppable = ct_providers::account::Stoppable::new(p, stop);
-        self.account_trace_with(&stoppable, req, progress).await
+        let mut view = self.account_trace_with(&stoppable, req, progress).await?;
+        // A stopped trace still records the chain tip (the stoppable source refuses it).
+        if let Some(d) = view.data.as_mut()
+            && d.tip_height.is_none()
+        {
+            d.tip_height = p.tip_height().await.ok();
+        }
+        Ok(view)
     }
 
     /// Runs an account trace on a given source (the stoppable wrapper, a replay).
@@ -597,14 +621,20 @@ impl AppService {
         let labels = self.labels();
         let report = trace_account(provider, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
-        let generated_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let generated_at = now_secs();
+        let data = TraceData {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            chain,
+            source: provider.name().to_string(),
+            tip_height: provider.tip_height().await.ok(),
+            cached: self.cache_path.is_some(),
+            labels: self.label_data(&labels),
+        };
         Ok(AccountTraceView {
             report,
             graph,
             generated_at,
+            data: Some(data),
         })
     }
 
@@ -632,8 +662,46 @@ impl AppService {
                 origin: p.origin.clone(),
                 category: p.meta.category,
                 confidence: p.meta.confidence,
+                digest: p.digest.clone(),
             })
             .collect()
+    }
+
+    /// The label data in use, as a trace records it.
+    fn label_data(&self, labels: &LabelIndex) -> LabelDataView {
+        let user = labels::user_labels_dir();
+        LabelDataView {
+            digest: labels.digest(),
+            labelled_addresses: labels.len(),
+            packs: labels
+                .packs()
+                .iter()
+                .map(|p| {
+                    let path = std::path::Path::new(&p.origin);
+                    let builtin = p.origin == "built-in";
+                    PackRef {
+                        id: p.meta.id.clone(),
+                        title: p.meta.title.clone(),
+                        as_of: p.meta.as_of.clone(),
+                        labels: p.labels,
+                        origin: if builtin {
+                            "built-in"
+                        } else if user.as_deref().is_some_and(|u| path.starts_with(u)) {
+                            "user"
+                        } else {
+                            "extra"
+                        }
+                        .to_string(),
+                        file: if builtin {
+                            None
+                        } else {
+                            path.file_name().map(|n| n.to_string_lossy().into_owned())
+                        },
+                        digest: p.digest.clone(),
+                    }
+                })
+                .collect(),
+        }
     }
 
     /// Add a label to the user's own pack and reload.
@@ -673,6 +741,67 @@ impl AppService {
             invalid: stats.invalid,
             path: path.display().to_string(),
         })
+    }
+}
+
+/// Case files (ADR-0013): one method per UI command, as for everything else.
+impl AppService {
+    fn case_store(&self) -> Result<&cases::CaseStore> {
+        self.cases.as_ref().ok_or_else(|| {
+            ServiceError::internal("no user data folder found, so cases cannot be kept")
+        })
+    }
+
+    pub fn case_list(&self) -> Result<cases::CaseListView> {
+        Ok(self.case_store()?.list())
+    }
+
+    pub fn case_create(&self, req: cases::CaseCreateRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.create(req)
+    }
+
+    pub fn case_get(&self, req: cases::CaseIdRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.get(&req.id)
+    }
+
+    pub fn case_update(&self, req: cases::CaseUpdateRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.update(req)
+    }
+
+    pub fn case_delete(&self, req: cases::CaseIdRequest) -> Result<()> {
+        self.case_store()?.delete(&req.id)
+    }
+
+    /// Save a trace (its request and the result as shown) into a case.
+    pub fn case_add_trace(&self, req: cases::CaseAddTraceRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.add_trace(req)
+    }
+
+    pub fn case_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseTraceView> {
+        self.case_store()?.trace(&req.id, &req.trace)
+    }
+
+    pub fn case_update_trace(&self, req: cases::CaseUpdateTraceRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.update_trace(req)
+    }
+
+    pub fn case_remove_trace(&self, req: cases::CaseTraceRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.remove_trace(&req.id, &req.trace)
+    }
+
+    /// Write or remove a note on an address or transaction in a case.
+    pub fn case_annotate(&self, req: cases::CaseAnnotateRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.annotate(req)
+    }
+
+    /// The whole case in one file (to keep with other records or open on another computer).
+    pub fn case_export(&self, req: cases::CaseIdRequest) -> Result<cases::CaseExport> {
+        self.case_store()?.export(&req.id)
+    }
+
+    /// Add an exported case as a new case.
+    pub fn case_import(&self, req: cases::CaseImportRequest) -> Result<cases::CaseFile> {
+        self.case_store()?.import(req.bundle)
     }
 }
 
@@ -860,6 +989,14 @@ fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_s
     None
 }
 
+/// The time now, in Unix seconds.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub fn date(unix: u64) -> String {
     format_utc(unix)
 }
@@ -1045,6 +1182,12 @@ mod tests {
         assert_eq!(t.report.seed_amount, 5_000_000);
         assert_eq!(t.report.leads[0].address, Some(eth(3)));
         assert!(!t.graph.edges.is_empty());
+        let d = t.data.as_ref().unwrap();
+        // The memory source puts its tip 100 blocks past its last transaction.
+        assert_eq!((d.chain, d.tip_height), (Chain::Ethereum, Some(202)));
+        let json = serde_json::to_value(&t).unwrap();
+        let back: AccountTraceView = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
         // 100 ETH in wei does not fit a JavaScript number: written as a string.
         let t = s.account_trace(req(5, None, 3), &mut |_| {}).await.unwrap();
         let json = serde_json::to_string(&t).unwrap();
@@ -1176,6 +1319,37 @@ mod tests {
             .unwrap();
         assert_eq!(t.report.leads.len(), 1);
         assert!(t.graph.nodes.len() >= 2);
+        // The trace records what it was made with: the chain tip when it finished and the
+        // exact label data (each pack's file digest, and one for all of them).
+        let d = t.data.as_ref().unwrap();
+        assert_eq!(d.chain, Chain::Bitcoin);
+        assert_eq!(d.tip_height, Some(101));
+        assert_eq!(d.source, "memory");
+        assert!(!d.cached);
+        assert_eq!(d.app_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(d.labels.digest, s.labels().digest());
+        assert_eq!(d.labels.digest.len(), 64);
+        let builtin = d
+            .labels
+            .packs
+            .iter()
+            .find(|p| p.origin == "built-in")
+            .unwrap();
+        assert!(builtin.file.is_none() && builtin.digest.len() == 64);
+        assert_eq!(d.labels.packs.len(), s.label_packs().len());
+        // A saved trace reads back as it was written.
+        let json = serde_json::to_value(&t).unwrap();
+        let back: TraceView = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+        // Traces saved before the record existed still read.
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("data");
+        assert!(
+            serde_json::from_value::<TraceView>(old)
+                .unwrap()
+                .data
+                .is_none()
+        );
         // Continuing an earlier trace follows only its share of the output, and keeps the
         // earlier mixing (amounts stay allocations).
         let share = t.report.seed_amount / 4;

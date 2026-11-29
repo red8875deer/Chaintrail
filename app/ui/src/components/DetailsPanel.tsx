@@ -28,6 +28,7 @@ import {
 import { type Route, continuationTrail, href } from "../lib/route";
 import { AccountFreezeBlock, AccountRequestBlock } from "./AccountBlocks";
 import { Amount, Basis, CategoryTag, Id, Meter } from "./bits";
+import { ItemNote } from "./CaseNotes";
 import { FreezeBlock } from "./FreezeBlock";
 import { RequestBlock, useOnChainAmount } from "./RequestBlock";
 import type { Selection } from "./GraphCanvas";
@@ -536,6 +537,7 @@ function EdgeDetails({ trace, edgeId, onClose }: { trace: Trace; edgeId: string;
       <p className="small">
         Transaction <Id value={e.txid} short href={txHref(t, e.txid)} />
       </p>
+      <ItemNote chain={t.chain} target="transaction" item={e.txid} />
     </section>
   );
 }
@@ -623,6 +625,7 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
       <p className="small">
         Transaction <Id value={e.txid} short href={txHref(t, e.txid)} />
       </p>
+      <ItemNote chain={t.chain} target="transaction" item={e.txid} />
     </section>
   );
 }
@@ -871,6 +874,13 @@ function NodeDetails({
         )}
       </div>
       {next?.caution && <p className="small muted">{next.caution}</p>}
+      {(node.address || node.txid) && (
+        <ItemNote
+          chain={t.chain}
+          target={node.address ? "address" : "transaction"}
+          item={(node.address ?? node.txid)!}
+        />
+      )}
       {/* What the investigator sends out comes next, before the explanations. */}
       {lead &&
         lead.kind.kind === "endpoint" &&

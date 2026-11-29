@@ -53,7 +53,7 @@ export class ApiError extends Error implements ServiceError {
   }
 }
 
-function asServiceError(e: unknown): ApiError {
+export function asServiceError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
   if (e && typeof e === "object" && "kind" in e && "message" in e) {
     return new ApiError(e as ServiceError);

@@ -30,7 +30,7 @@ function exact(t: Trace, amount: bigint, a: MAsset = t.seedAsset): string {
  * Saves a file and says where it went. The desktop app asks where to save it (a save
  * dialog opening in Downloads); a browser downloads it.
  */
-async function download(name: string, data: BlobPart, type: string): Promise<string> {
+export async function download(name: string, data: BlobPart, type: string): Promise<string> {
   const blob = new Blob([data], { type });
   if (isDesktop) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -81,7 +81,12 @@ export interface Provenance {
   app: string;
   app_version: string | null;
   data_source: string | null;
-  label_data: { packs: number; labelled_addresses: number } | null;
+  /** `digest`: SHA3-256 of the label data the trace used (from its record). */
+  label_data: { packs: number; labelled_addresses: number; digest?: string } | null;
+  /** When the trace itself ran (an export can be made later, from a saved trace). */
+  traced_at: string | null;
+  /** The chain tip when the trace finished: nothing it read is in a later block. */
+  chain_tip: number | null;
   settings: string;
   notes: string[];
 }
@@ -136,13 +141,25 @@ export function settingsText(view: AnyTrace): string {
 
 export function provenance(view: AnyTrace, s: StatusView | null, generated = new Date()): Provenance {
   const t = toTrace(view);
+  // The trace's own record says what it was made with; traces from before it existed fall
+  // back to what the app uses now.
+  const d = t.source.view.data;
+  const at = t.source.view.generated_at;
   return {
     generated_at: formatUtc(generated.getTime() / 1000),
     app: "ChainTrail",
-    app_version: s?.version ?? null,
-    // The status names the Bitcoin source only; the Ethereum/Tron source is not reported yet.
-    data_source: t.chain === "bitcoin" ? (s?.provider ?? null) : null,
-    label_data: s ? { packs: s.packs, labelled_addresses: s.labelled_addresses } : null,
+    app_version: d?.app_version ?? s?.version ?? null,
+    data_source:
+      d?.source ??
+      (t.chain === "bitcoin" ? s?.provider : s?.account_sources?.find((x) => x.chain === t.chain)?.name) ??
+      null,
+    label_data: d
+      ? { packs: d.labels.packs.length, labelled_addresses: d.labels.labelled_addresses, digest: d.labels.digest }
+      : s
+        ? { packs: s.packs, labelled_addresses: s.labelled_addresses }
+        : null,
+    traced_at: at ? formatUtc(at) : null,
+    chain_tip: d?.tip_height ?? null,
     settings: settingsText(t),
     notes: [
       ...partialNotes(t),
@@ -206,7 +223,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
     "all_transactions",
     "evidence_or_source",
     "address_labels",
-    ...(meta ? ["generated_utc", "app_version", "data_source", "trace_settings", "trace_status"] : []),
+    ...(meta ? META_COLUMNS : []),
   ];
   const col = (name: string) => header.indexOf(name);
   // Labels on a lead's own address (a sanctioned person's deposit at an exchange, say), so
@@ -271,15 +288,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
       transfers(l),
       [...c.evidence, c.url ?? ""].filter(Boolean).join(" | "),
       labelsOf(l),
-      ...(meta
-        ? [
-            meta.generated_at,
-            meta.app_version ?? "",
-            `${meta.data_source ?? "unknown source"}${meta.label_data ? `; labels: ${meta.label_data.packs} packs, ${meta.label_data.labelled_addresses} addresses` : ""}`,
-            meta.settings,
-            status,
-          ]
-        : []),
+      ...(meta ? metaCells(meta, status) : []),
     ];
   });
   // What is not a lead, so the amounts add up to the traced amount.
@@ -297,8 +306,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
     } else row[col("amount_btc")] = plainUnits(amount, 8);
     row[col("share_of_traced")] = plainShare(amount, t.seedAmount);
     row[col("evidence_or_source")] = why;
-    if (meta)
-      row.splice(header.length - 5, 5, meta.generated_at, meta.app_version ?? "", meta.data_source ?? "", meta.settings, status);
+    if (meta) row.splice(header.length - META_COLUMNS.length, META_COLUMNS.length, ...metaCells(meta, status));
     return row;
   };
   if (t.belowThreshold > 0n)
@@ -321,6 +329,31 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
       ),
     );
   return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+/** Provenance columns of the CSV (on every row). */
+const META_COLUMNS = [
+  "generated_utc",
+  "traced_utc",
+  "app_version",
+  "data_source",
+  "chain_tip_height",
+  "label_data_sha3",
+  "trace_settings",
+  "trace_status",
+];
+
+function metaCells(meta: Provenance, status: string): string[] {
+  return [
+    meta.generated_at,
+    meta.traced_at ?? "",
+    meta.app_version ?? "",
+    `${meta.data_source ?? "unknown source"}${meta.label_data ? `; labels: ${meta.label_data.packs} packs, ${meta.label_data.labelled_addresses} addresses` : ""}`,
+    meta.chain_tip !== null ? String(meta.chain_tip) : "",
+    meta.label_data?.digest ?? "",
+    meta.settings,
+    status,
+  ];
 }
 
 /** The CSV with provenance columns on every row. */
@@ -357,7 +390,7 @@ export function exportPng(view: AnyTrace, dataUrl: string, drawnNote: string): P
     const account = t.chain !== "bitcoin";
     const lines = [
       `ChainTrail trace${account ? ` (${t.chain})` : ""}: ${t.direction} from ${t.seed}`,
-      `Traced amount ${exact(t, t.seedAmount)}. Generated ${meta.generated_at}${meta.app_version ? ` with ChainTrail ${meta.app_version}` : ""}${meta.data_source ? ` from ${meta.data_source}` : ""}. Settings: ${meta.settings}.`,
+      `Traced amount ${exact(t, t.seedAmount)}. ${meta.traced_at ? `Traced ${meta.traced_at}` : `Generated ${meta.generated_at}`}${meta.app_version ? ` with ChainTrail ${meta.app_version}` : ""}${meta.data_source ? ` from ${meta.data_source}` : ""}${meta.chain_tip !== null ? `, chain tip block ${meta.chain_tip}` : ""}${meta.label_data?.digest ? `, label data SHA3 ${meta.label_data.digest.slice(0, 16)}…` : ""}. Settings: ${meta.settings}.`,
       ...partialNotes(t),
       drawnNote,
       account
