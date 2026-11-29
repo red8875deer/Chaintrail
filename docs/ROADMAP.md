@@ -76,6 +76,10 @@ Dates are not committed; quality is.
 ## Phase 4: Ethereum and Tron
 - [ ] Blockscout adapter (native, internal, ERC-20 transfers)
 - [ ] TronGrid adapter (TRX, TRC-20)
+- [x] Ethereum and Tron labels from official sources (`tools/import_official.py`): DEX routers
+      and vaults, canonical bridges, Tornado Cash pools, USDT issuer; every address checked on
+      its chain; wrong-chain and testnet GraphSense labels removed; OFAC ETH/TRX/USDT mapping
+      tested
 - [x] Deposit-address detection
 - [x] Gas-funding links (evidence for deposit addresses)
 - [x] Allocation rules: pro-rata (default), FIFO, LIFO, poison, LIBR (account chains; timeline replay per address and asset, exact integer maths)

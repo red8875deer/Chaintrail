@@ -5,3 +5,4 @@
 *.sqlite-journal
 .env
 .DS_Store
+__pycache__/

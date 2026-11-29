@@ -3,25 +3,32 @@
 
 Usage:
     git clone --depth 1 https://github.com/graphsense/graphsense-tagpacks /tmp/gs
-    python3 tools/import_graphsense.py /tmp/gs data/labels
+    python3 -B tools/import_graphsense.py /tmp/gs data/labels
 
 Only packs listed in PACKS are imported. Each one was reviewed for where its data comes
 from (docs/DATA_SOURCES.md): governments, the entity itself, or published research.
 Packs derived from sites whose terms forbid reuse (e.g. explorer label pages) are listed in
-EXCLUDED with the reason. The tool also writes data/labels/SOURCES.md.
+EXCLUDED with the reason. The tool also writes its section of data/labels/SOURCES.md.
 
-Requires PyYAML. Addresses are validated (checksums included); invalid ones are skipped
-and reported. Only Bitcoin, Ethereum and Tron addresses are kept.
+Requires PyYAML. Addresses are validated (checksums included, EIP-55 for mixed-case
+Ethereum addresses; see tools/label_addresses.py); invalid ones are skipped and reported.
+Only Bitcoin, Ethereum and Tron addresses are kept. Tags and addresses a review found to be
+wrong (e.g. an exchange's Ethereum Classic wallet listed with currency ETH, or a testnet
+contract) are skipped per pack (`skip_labels`, `drop`) and listed in SOURCES.md.
 """
 
+import fnmatch
 import glob
-import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
 import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from label_addresses import classify  # noqa: E402
 
 GRAPHSENSE_REPO = "https://github.com/graphsense/graphsense-tagpacks"
 VIA = "GraphSense TagPacks (MIT licence), " + GRAPHSENSE_REPO
@@ -70,16 +77,40 @@ ABUSE = {
     "sanction": "sanctioned",
 }
 
+DEFI_REVIEW = {
+    "defi-protocols_instadapp.yaml": dict(skip_labels=(
+        r"^instadapp_polygon[-_]",
+        "InstaDapp's \"polygon\" contracts are Polygon deployments: no code on Ethereum, or a "
+        "different contract at the same address")),
+    "defi-protocols_sushiswap.yaml": dict(drop={
+        a: "listed as a SushiSwap Furo router, but no code or activity on Ethereum"
+        for a in ("0xf30cf8d373d78d7964a2f7793b730bf7ae0970a8", "0x312a8e33d78d3ab79e62971e86e5e8c9c5e28d64")}),
+}
+
 # Reviewed packs. Optional keys: entity (fixed entity name; the GraphSense label becomes
 # the note), category / confidence (overrides), label_category (per-label override),
-# title.
+# title, description_note (appended to the pack description), skip_labels ((regex, reason):
+# tags whose GraphSense label matches are skipped) and drop ({address: reason}). Skips and
+# drops come from a review against the chain (2026-11-28: Ethereum JSON-RPC eth_getCode,
+# nonce, balance and token transfers) and are listed in SOURCES.md.
 PACKS = [
     # Exchanges' own published reserve wallet lists.
-    dict(file="exchange-wallets-bitfinexcom.yaml", id="gs-bitfinex-reserves", entity="Bitfinex"),
+    dict(file="exchange-wallets-bitfinexcom.yaml", id="gs-bitfinex-reserves", entity="Bitfinex",
+         skip_labels=(r"Ethereum Classic|\(Polygon\)",
+                      "Bitfinex lists these as Ethereum Classic or Polygon wallets (the ETC ones were "
+                      "never used on Ethereum; the Polygon one is also listed as the ETH hot wallet)")),
     dict(file="exchange-wallets-okx.yaml", id="gs-okx-reserves", entity="OKX"),
     dict(file="exchange-wallets-huobi.yaml", id="gs-huobi-reserves", entity="Huobi (HTX)"),
     dict(file="exchange-wallets-binance.yaml", id="gs-binance-reserves", entity="Binance"),
-    dict(file="exchange-wallets-kucoin.yaml", id="gs-kucoin-reserves", entity="KuCoin"),
+    # Listed as USDT/USDC reserves without naming the network, and never used on Ethereum
+    # (no transactions, no token transfers other than an unsolicited airdrop, no balance;
+    # checked 2026-11-28 with Ethereum JSON-RPC and Blockscout): so on another EVM chain.
+    dict(file="exchange-wallets-kucoin.yaml", id="gs-kucoin-reserves", entity="KuCoin",
+         drop={a: "listed for USDT/USDC without the network; never used on Ethereum (checked 2026-11-28)"
+               for a in ("0x2a8c8b09bd77c13980495a959b26c1305166a57f",
+                         "0xf3f094484ec6901ffc9681bcb808b96bafd0b8a8",
+                         "0xa3f45e619ce3aae2fa5f8244439a66b203b78bcc",
+                         "0xebb8ea128bbdff9a1780a4902a9380022371d466")}),
     dict(file="exchange-wallets-bybit.yaml", id="gs-bybit-reserves", entity="Bybit"),
     dict(file="exchange-wallets-deribit.yaml", id="gs-deribit-reserves", entity="Deribit"),
     dict(file="exchange-wallets-cryptocom.yaml", id="gs-cryptocom-reserves", entity="Crypto.com"),
@@ -92,7 +123,10 @@ PACKS = [
          entity="Wasabi Wallet CoinJoin coordinator (fee address)", category="mixer"),
     dict(file="blender_io.yaml", id="gs-blender-io", entity="Blender.io"),
     dict(file="sinbad_io.yaml", id="gs-sinbad-io", entity="Sinbad.io"),
-    dict(file="tornado_cash.yaml", id="gs-tornado-cash", entity="Tornado Cash"),
+    dict(file="tornado_cash.yaml", id="gs-tornado-cash", entity="Tornado Cash",
+         description_note="OFAC designated Tornado Cash on 2022-08-08 (redesignated 2022-11-08) "
+         "and removed it from the SDN list on 2025-03-21; the addresses are labelled as Tornado "
+         "Cash contracts (mixer), not as sanctioned. See also the tornado-cash-pools pack."),
     # SideShift is an instant swap service, not a mixer.
     dict(file="interpol-real_services.yaml", id="gs-interpol-services",
          label_category={"sideshift.ai": "swap_service"}),
@@ -119,15 +153,24 @@ PACKS = [
     dict(file="miners.yaml", id="gs-mining-pools"),
     dict(file="miners_additional.yaml", id="gs-mining-pools-2020"),
     # DeFi protocol contracts (published research dataset and official documentation).
-    dict(file="defi-protocols-csh.yaml", id="gs-defi-protocols"),
+    dict(file="defi-protocols-csh.yaml", id="gs-defi-protocols",
+         skip_labels=(r"^dydx_.*42$|^instadapp_polygon[-_]",
+                      "dYdX contracts with suffix 42 are Kovan testnet deployments and InstaDapp's "
+                      "\"polygon\" contracts are Polygon deployments: no code on Ethereum, or a "
+                      "different contract at the same address"),
+         drop={"0x0000000000000000000000000000000000000000":
+               "the zero address (labelled maker_FAUCET) is where tokens are minted from and burnt to",
+               "0x40c0c2c565335fa9c4235ac8e1cbfe2c97bac13a":
+               "labelled as a Compound interest rate model, but no code or activity on Ethereum"}),
 ] + [
-    dict(file=os.path.join("defi_updated", f), id="gs-" + f[:-5].replace("_", "-").replace("defi-protocols-", "defi-"))
+    dict(file=os.path.join("defi_updated", f), id="gs-" + f[:-5].replace("_", "-").replace("defi-protocols-", "defi-"),
+         **DEFI_REVIEW.get(f, {}))
     for f in [
         "defi-protocols_uniswap.yaml",
         "defi-protocols_uniswap_pools.yaml",
         "defi-protocols_aave.yaml",
         "defi-protocols_synthetix.yaml",
-        "defi-protocols_instadapp.yaml",
+        "defi-protocols_instadapp.yaml",  # skip_labels below
         "defi-protocols_compound.yaml",
         "defi-protocols_sushiswap.yaml",
         "defi-protocols_curve.yaml",
@@ -148,8 +191,8 @@ EXCLUDED = {
     "exchange-wallets-bitmex_*.yaml": "336k addresses; too large to embed for now (planned: separate download)",
     "samourai.yaml": "36k CoinJoin participant addresses; CoinJoin transactions are detected by heuristics instead",
     "sextortion_*.yaml": "70k addresses; licence of the original IOC lists not yet reviewed",
-    "etherscamdb_tagpack.yaml": "licence of CryptoScamDB data not yet reviewed",
-    "usdt_blacklist.yaml": "will be derived directly from Tether contract events (Phase 4)",
+    "etherscamdb_tagpack.yaml": "CryptoScamDB data (cryptoscamdb.org, CryptoScamDB/blacklist) has no licence or terms; single user reports",
+    "usdt_blacklist.yaml": "a freeze by the issuer says nothing about the owner (no matching category; would stop traces); planned as a flag from Tether contract events",
     "aidecisions_ofac.yaml": "superseded by our own import of the official OFAC list",
     "ofac.yaml": "superseded by our own import of the official OFAC list",
     "Alt-Right.yaml": "political organisations and individuals; out of scope",
@@ -164,96 +207,6 @@ EXCLUDED = {
     "protonmail.yaml": "single donation address; out of scope",
     "suidlanders.yaml": "organisation donation addresses; out of scope",
 }
-
-# ---- address validation ---------------------------------------------------------------
-
-B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
-
-def b58check(s):
-    n = 0
-    for c in s:
-        if c not in B58:
-            return None
-        n = n * 58 + B58.index(c)
-    raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
-    raw = b"\x00" * (len(s) - len(s.lstrip("1"))) + raw
-    if len(raw) < 5:
-        return None
-    body, check = raw[:-4], raw[-4:]
-    if hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] != check:
-        return None
-    return body
-
-
-BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
-
-
-def bech32_polymod(values):
-    gen = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
-    chk = 1
-    for v in values:
-        top = chk >> 25
-        chk = (chk & 0x1FFFFFF) << 5 ^ v
-        for i in range(5):
-            chk ^= gen[i] if ((top >> i) & 1) else 0
-    return chk
-
-
-def segwit_ok(addr):
-    a = addr.lower()
-    if addr != a and addr != addr.upper():
-        return False
-    if not a.startswith("bc1") or len(a) > 90:
-        return False
-    data = a[3:]
-    if any(c not in BECH32 for c in data) or len(data) < 7:
-        return False
-    vals = [BECH32.index(c) for c in data]
-    hrp = [ord(c) >> 5 for c in "bc"] + [0] + [ord(c) & 31 for c in "bc"]
-    const = bech32_polymod(hrp + vals)
-    version = vals[0]
-    if version == 0 and const != 1:
-        return False
-    if version > 0 and const != 0x2BC830A3:
-        return False
-    # Convert 5-bit groups to bytes to check the program length.
-    acc, bits, prog = 0, 0, []
-    for v in vals[1:-6]:
-        acc = (acc << 5) | v
-        bits += 5
-        while bits >= 8:
-            bits -= 8
-            prog.append((acc >> bits) & 0xFF)
-    if bits >= 5 or (acc & ((1 << bits) - 1)):
-        return False
-    if not 2 <= len(prog) <= 40 or version > 16:
-        return False
-    return version != 0 or len(prog) in (20, 32)
-
-
-def classify(addr):
-    """Return (chain, normalised address) or None."""
-    a = addr.strip()
-    if a.startswith(("0x", "0X")):
-        body = a[2:]
-        if len(body) == 40 and all(c in "0123456789abcdefABCDEF" for c in body):
-            # Lowercase: ChainTrail normalises Ethereum addresses (mixed-case checksums are
-            # not verified here, so they are dropped rather than trusted).
-            return ("ethereum", "0x" + body.lower())
-        return None
-    if a.startswith("T"):
-        b = b58check(a)
-        if b is not None and len(b) == 21 and b[0] == 0x41:
-            return ("tron", a)
-        return None
-    if a.lower().startswith("bc1"):
-        return ("bitcoin", a.lower()) if segwit_ok(a) else None
-    b = b58check(a)
-    if b is not None and len(b) == 21 and b[0] in (0x00, 0x05):
-        return ("bitcoin", a)
-    return None
-
 
 # ---- conversion -----------------------------------------------------------------------
 
@@ -270,7 +223,9 @@ def convert(gs_dir, spec):
     tags = d.get("tags") or []
     pack_conf = CONFIDENCE.get(d.get("confidence"), "medium")
     groups = {}
-    skipped = {"unsupported": 0, "invalid": 0}
+    skipped = {"unsupported": 0, "invalid": 0, "skipped_labels": 0, "dropped": 0}
+    drop = spec.get("drop", {})
+    skip_re = re.compile(spec["skip_labels"][0]) if spec.get("skip_labels") else None
     for t in tags:
         cur = (t.get("currency") or d.get("currency") or "").upper()
         if cur not in SUPPORTED_CURRENCIES:
@@ -282,6 +237,12 @@ def convert(gs_dir, spec):
             continue
         chain, addr = parsed
         label = t.get("label") or d.get("label") or d.get("title")
+        if skip_re and skip_re.search(str(label)):
+            skipped["skipped_labels"] += 1
+            continue
+        if addr in drop:
+            skipped["dropped"] += 1
+            continue
         abuse = t.get("abuse") or d.get("abuse")
         cat = (
             spec.get("label_category", {}).get(label)
@@ -327,8 +288,11 @@ def convert(gs_dir, spec):
     if d.get("lastmod"):
         lines.append(f"as_of = {toml_str(d['lastmod'])}")
     lines.append(f"via = {toml_str(VIA)}")
-    if d.get("description"):
-        lines.append(f"description = {toml_str(' '.join(str(d['description']).split()))}")
+    description = " ".join(
+        x for x in (" ".join(str(d.get("description") or "").split()), spec.get("description_note")) if x
+    )
+    if description:
+        lines.append(f"description = {toml_str(description)}")
     lines += [f"category = {toml_str(pack_cat)}", f"confidence = {toml_str(pack_cf)}"]
     for (entity, cat, conf, src, note), addrs in sorted(
         groups.items(), key=lambda kv: (str(kv[0][0]).lower(), str(kv[0][3]))
@@ -371,23 +335,19 @@ def main():
             f.write(text)
         rows.append((spec, count, skipped, d))
         print(f"{spec['id']:<32} {count:>6}  (skipped {skipped})")
+        if skipped["dropped"] < len(spec.get("drop", {})) or (spec.get("skip_labels") and not skipped["skipped_labels"]):
+            sys.exit(f"{spec['id']}: a reviewed skip or drop no longer matches anything; review it")
 
     listed = {s["file"] for s in PACKS}
     all_files = sorted(
         os.path.relpath(p, os.path.join(gs_dir, "packs"))
         for p in glob.glob(os.path.join(gs_dir, "packs", "**", "*.yaml"), recursive=True)
     )
-    import fnmatch
-
     unreviewed = [
         f for f in all_files
         if f not in listed and not any(fnmatch.fnmatch(f, pat) for pat in EXCLUDED)
     ]
     md = [
-        "# Label sources",
-        "",
-        "Generated by `tools/import_graphsense.py`; edit the tool, not this file.",
-        "",
         "## Imported from GraphSense TagPacks",
         "",
         f"Repository: {GRAPHSENSE_REPO} (MIT), commit {commit}.",
@@ -400,21 +360,41 @@ def main():
         md.append(
             f"| `{spec['id']}` | {count} | {d.get('source') or 'per label'} | {d.get('confidence') or 'per label'} |"
         )
-    md += ["", "## Not imported, and why", "", "| Pack | Reason |", "|---|---|"]
+    skips = [(spec, sk["skipped_labels"]) for spec, _, sk, _ in rows if sk["skipped_labels"]]
+    dropped = [(spec, a, why) for spec, *_ in rows for a, why in spec.get("drop", {}).items()]
+    if skips or dropped:
+        md += ["", "### Corrections", "",
+               "Found by checking the labelled addresses on Ethereum (2026-11-28).", ""]
+        for spec, n in skips:
+            md.append(f"- `{spec['id']}`: {n} tag(s) skipped: {spec['skip_labels'][1]}.")
+        for spec, a, why in dropped:
+            md.append(f"- `{spec['id']}`: `{a}` dropped: {why}.")
+    md += ["", "## Not imported from GraphSense, and why", "", "| Pack | Reason |", "|---|---|"]
     for pat, why in sorted(EXCLUDED.items()):
         md.append(f"| `{pat}` | {why} |")
     for f in unreviewed:
         md.append(f"| `{f}` | not yet reviewed |")
-    md += [
-        "",
-        "## Other packs",
-        "",
-        "- `ofac-sdn`: generated with `chaintrail labels update-ofac` from the official OFAC",
-        "  SDN list (public domain). Refresh with the same command.",
-        "",
-    ]
-    with open(os.path.join(out_dir, "SOURCES.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(md))
+    replace_section(os.path.join(out_dir, "SOURCES.md"), "tools/import_graphsense.py", "\n".join(md))
+
+
+def replace_section(path, tool, body):
+    """Replace this tool's marked section of SOURCES.md; text outside the markers is
+    hand-written and kept. The section is appended if the file has none yet."""
+    begin = f"<!-- BEGIN generated by {tool}; edit the tool, not this section -->"
+    end = f"<!-- END generated by {tool} -->"
+    block = f"{begin}\n{body.rstrip()}\n{end}"
+    try:
+        text = open(path, encoding="utf-8").read()
+    except FileNotFoundError:
+        text = "# Label sources\n"
+    if begin in text and end in text:
+        head, rest = text.split(begin, 1)
+        tail = rest.split(end, 1)[1]
+        text = head + block + tail
+    else:
+        text = text.rstrip() + "\n\n" + block + "\n"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 if __name__ == "__main__":

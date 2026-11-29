@@ -24,21 +24,9 @@ ethereum = [
 ]
 
 [[group]]
-entity = "sushiswap_FuroStreamRouter"
-ethereum = [
-    "0xf30cf8d373d78d7964a2f7793b730bf7ae0970a8",
-]
-
-[[group]]
 entity = "sushiswap_FuroVesting"
 ethereum = [
     "0x0689640d190b10765f09310fcfe9c670ede4e25b",
-]
-
-[[group]]
-entity = "sushiswap_FuroVestingRouter"
-ethereum = [
-    "0x312a8e33d78d3ab79e62971e86e5e8c9c5e28d64",
 ]
 
 [[group]]

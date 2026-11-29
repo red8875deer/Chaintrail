@@ -7,7 +7,7 @@ publisher = "GraphSense Core Team"
 licence = "MIT (GraphSense TagPacks); facts attributed to the original source"
 as_of = "2022-08-10"
 via = "GraphSense TagPacks (MIT licence), https://github.com/graphsense/graphsense-tagpacks"
-description = "Addresses related to Tornado.cash mixer"
+description = "Addresses related to Tornado.cash mixer OFAC designated Tornado Cash on 2022-08-08 (redesignated 2022-11-08) and removed it from the SDN list on 2025-03-21; the addresses are labelled as Tornado Cash contracts (mixer), not as sanctioned. See also the tornado-cash-pools pack."
 category = "mixer"
 confidence = "high"
 
