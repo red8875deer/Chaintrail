@@ -6,7 +6,7 @@
 //! the traced funds.
 
 use async_trait::async_trait;
-use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage};
+use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage, TokenBalance};
 
 use crate::error::{ProviderError, Result};
 
@@ -44,6 +44,16 @@ pub trait AccountProvider: Send + Sync {
     /// transfers), **newest first**, for showing its activity. Pass the previous page's `next`
     /// to continue. Fees are not needed here (leave `fees` empty).
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage>;
+
+    /// The address's current token balances (ERC-20, TRC-20), in the source's order, zero
+    /// balances left out. Spam tokens are included: callers flag look-alikes. Sources without
+    /// this answer `Unsupported`.
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        Err(ProviderError::Unsupported(format!(
+            "{} does not list token balances of {address}",
+            self.name()
+        )))
+    }
 }
 
 /// Validate a transaction hash for `chain` and return it normalised: Ethereum `0x` + 64
@@ -227,6 +237,10 @@ impl AccountProvider for FallbackAccount {
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
         try_each_account!(self, self.default_order(), |p| p.recent(address, cursor))
     }
+
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        try_each_account!(self, self.default_order(), |p| p.token_balances(address))
+    }
 }
 
 /// An account provider that ends every request with [`ProviderError::Cancelled`] once `stop`
@@ -300,6 +314,10 @@ impl AccountProvider for Stoppable<'_> {
 
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {
         self.guard(self.inner.recent(address, cursor)).await
+    }
+
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        self.guard(self.inner.token_balances(address)).await
     }
 }
 

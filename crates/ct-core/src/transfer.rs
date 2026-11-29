@@ -112,6 +112,15 @@ pub struct AccountSummary {
     pub last_seen: Option<u64>,
 }
 
+/// An address's current balance of one token, as the data source reports it now (not at the
+/// time of a trace).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenBalance {
+    pub asset: Asset,
+    /// Base units.
+    pub amount: u128,
+}
+
 /// One transaction on an account chain with every value movement in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountTx {

@@ -97,7 +97,8 @@ Dates are not committed; quality is.
 - [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
       the home page's documented cases (live, and recorded in mock mode)
 - [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
-- [ ] Token balances on the address page (the freeze block re-checks only the native balance)
+- [x] Token balances on the address page (official tokens first, look-alikes flagged, others folded); the freeze
+      block re-checks the token's balance too
 - [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
 - [x] Rule-independent lower bound for amounts after dust or address-poisoning deposits (`certain` on leads, flows and edges; an amount mixed only with dust is a fact; CLI, UI and CSV say "at least X whatever the rule")
 

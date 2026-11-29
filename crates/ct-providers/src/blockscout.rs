@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use ct_core::{
     AccountSummary, AccountTx, Address, Amount, Asset, BlockRef, Chain, FeePayment, HistoryPage,
-    Transfer, TransferKind,
+    TokenBalance, Transfer, TransferKind,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -1075,6 +1075,14 @@ struct V2TokenInfo {
     kind: Option<String>,
 }
 
+/// `/api/v2/addresses/{a}/token-balances` row.
+#[derive(Debug, Deserialize)]
+struct V2TokenBalance {
+    token: V2TokenInfo,
+    #[serde(default)]
+    value: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct V2Total {
     value: Option<String>,
@@ -1467,6 +1475,34 @@ impl AccountProvider for Blockscout {
             },
         };
         self.build_tx(t, block_hash, tokens, internals)
+    }
+
+    /// ERC-20 balances (NFTs left out); tokens without decimals or with amounts beyond 128
+    /// bits (spam) are skipped.
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        require_chain(Chain::Ethereum, address)?;
+        let rows: Vec<V2TokenBalance> = match self
+            .get(&format!("/api/v2/addresses/{address}/token-balances"))
+            .await
+        {
+            Ok(r) => r,
+            Err(ProviderError::NotFound(_)) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut out = Vec::new();
+        for r in rows {
+            let Some(asset) = token_asset_v2(&r.token, None) else {
+                continue;
+            };
+            match Amount::from_raw_str(r.value.as_deref().unwrap_or("0"), asset.decimals) {
+                Ok(a) if a.raw > 0 => out.push(TokenBalance {
+                    asset,
+                    amount: a.raw,
+                }),
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     async fn recent(&self, address: &Address, cursor: Option<&str>) -> Result<HistoryPage> {

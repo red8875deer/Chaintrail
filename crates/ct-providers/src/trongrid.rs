@@ -35,7 +35,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use ct_core::{
     AccountSummary, AccountTx, Address, Amount, Asset, BlockRef, Chain, FeePayment, HistoryPage,
-    Transfer, TransferKind,
+    TokenBalance, Transfer, TransferKind,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -1053,6 +1053,9 @@ struct V1Account {
     latest_opration_time: Option<u64>,
     #[serde(rename = "type", default)]
     kind: Option<String>,
+    /// TRC-20 balances: one `{contract: amount}` object per token.
+    #[serde(default)]
+    trc20: Vec<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1117,6 +1120,44 @@ impl AccountProvider for TronGrid {
         summary.tx_count = self.counts(address, List::Txs).await?;
         summary.token_transfer_count = self.counts(address, List::Trc20).await?;
         Ok(summary)
+    }
+
+    /// TRC-20 balances from the account (decimals and symbols from the token list); tokens
+    /// TronGrid knows no decimals for, or with amounts beyond 128 bits (spam), are skipped.
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        require_chain(Chain::Tron, address)?;
+        let accounts: V1Accounts = self.get(&format!("/v1/accounts/{address}")).await?;
+        let Some(a) = accounts.data.into_iter().next() else {
+            return Ok(Vec::new());
+        };
+        let mut raw: Vec<(Address, String)> = Vec::new();
+        for m in a.trc20 {
+            for (contract, value) in m {
+                if let Ok(c) = Address::parse(Chain::Tron, &contract) {
+                    raw.push((c, value));
+                }
+            }
+        }
+        let contracts: Vec<Address> = raw.iter().map(|(c, _)| c.clone()).collect();
+        let mut assets = HashMap::new();
+        // A few contracts a request (spam tokens can make the list long).
+        for chunk in contracts.chunks(20) {
+            assets.extend(self.token_info(chunk).await?);
+        }
+        let mut out = Vec::new();
+        for (c, value) in raw {
+            let Some(asset) = assets.get(&c) else {
+                continue;
+            };
+            match Amount::from_raw_str(&value, asset.decimals) {
+                Ok(v) if v.raw > 0 => out.push(TokenBalance {
+                    asset: asset.clone(),
+                    amount: v.raw,
+                }),
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     async fn history(

@@ -321,3 +321,19 @@ async fn trc20_heights_from_tronscan_match_lookups() {
     assert_eq!(ff.requested("gettransactioninfobyid"), 0);
     assert_eq!(ff.requested("token_trc20/transfers"), 1);
 }
+
+/// Target Property 36 (Hamas donations affidavit) holds one TRC-20 token (a look-alike's
+/// dust token), with its decimals and symbol from the token list.
+#[tokio::test]
+async fn token_balances_from_the_account() {
+    let (t, f) = api("token_balances");
+    let me = tron("TL192dbA29m2pyaug7m7gHCurzGbzFnLEx");
+    let b = t.token_balances(&me).await.unwrap();
+    assert_eq!(f.requested("/v1/accounts/TL192"), 1);
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(
+        b[0].asset.contract,
+        Some(tron("THxYWbzAgzQgQaYi9G4mjeL1tq1hdrZe55"))
+    );
+    assert_eq!(b[0].amount, 138_138);
+}

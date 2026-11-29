@@ -10,7 +10,7 @@ import type { LabelView } from "../api/types";
 import { knownToken } from "../lib/assets";
 import { formatShare, formatUnits, formatUtc } from "../lib/format";
 import { categoryName, describeClaim } from "../lib/meaning";
-import { type MAsset, type MLead, type MNode, type Trace, RULE_NAMES, assetKey, txHref } from "../lib/model";
+import { type MAsset, type MLead, type MNode, type Trace, RULE_NAMES, assetKey, isAllocated, txHref } from "../lib/model";
 import { Amount, Id } from "./bits";
 
 function amountText(a: MAsset, units: bigint): string {
@@ -247,8 +247,7 @@ export function AccountRequestBlock({ trace: t, node, lead }: { trace: Trace; no
 
 /**
  * Funds still held: what to ask a custodian, a court or the token's issuer to freeze. The
- * native balance is checked again now (the address page has it); token balances are not
- * available here, so they are flagged for checking.
+ * balance of the asset (native or token) is checked again now, from the address page's data.
  */
 export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; node: MNode; leads: MLead[] }) {
   const a = node.asset ?? leads[0]?.asset ?? t.seedAsset;
@@ -265,24 +264,34 @@ export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; no
     setCheckedAt(null);
     setFailed(false);
     setCopied(false);
-    if (address && native && t.chain !== "bitcoin")
+    if (address && t.chain !== "bitcoin")
       call("account_address", { chain: t.chain, address })
         .then((v) => {
           if (!live) return;
-          setBalance(BigInt(v.summary.balance));
+          if (native) setBalance(BigInt(v.summary.balance));
+          else if (v.tokens) {
+            // Not listed: the address holds none of it now.
+            // Ethereum addresses ignore letter case; Tron's (Base58) do not.
+            const norm = (c: string | null) => (t.chain === "ethereum" ? (c ?? "").toLowerCase() : (c ?? ""));
+            const same = (c: string | null) => norm(c) === norm(a.contract);
+            setBalance(v.tokens.filter((x) => same(x.asset.contract)).reduce((s, x) => s + BigInt(x.amount), 0n));
+          } else {
+            setFailed(true);
+            return;
+          }
           setCheckedAt(Math.floor(Date.now() / 1000));
         })
         .catch(() => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [address, native, t.chain]);
+  }, [address, native, t.chain, a.contract]);
   if (leads.length === 0 || !address) return null;
   const known = t.chain !== "bitcoin" ? knownToken(t.chain, a.contract) : undefined;
   const label = t.labelsSeen.find((l) => l.address === address);
   const custodian = node.entity ?? label?.entity ?? null;
   const moved = balance !== null && balance < held;
-  const allocated = leads.some((l) => l.mixed_in !== null) || t.rule === "poison";
+  const allocated = leads.some((l) => isAllocated(t, l));
   const text = [
     "ChainTrail summary for a freeze request. This is a lead, not proof: check it before acting on it.",
     `Generated: ${formatUtc(Date.now() / 1000)}`,
@@ -292,11 +301,9 @@ export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; no
     ...(known ? [`The issuer (${known.issuer}) can freeze balances in this token contract: a request can go to the issuer.`] : []),
     ...(custodian ? [`Possible custodian (label or inference, not proof): ${custodian}`] : ["Custodian: unknown (no label)"]),
     `Traced funds still held at the time of the trace: ${amountText(a, held)}${allocated ? ` (an allocation under the ${RULE_NAMES[t.rule]} rule, not an on-chain fact)` : ""}`,
-    native
-      ? checkedAt && balance !== null
-        ? `Balance checked at ${formatUtc(checkedAt)}: ${amountText(a, balance)}${moved ? " (LESS than the traced amount: funds have moved since the trace)" : ""}`
-        : "Balance not re-checked: confirm it before acting"
-      : "Token balance not re-checked here: confirm it (e.g. in a block explorer) before acting",
+    checkedAt && balance !== null
+      ? `Balance checked at ${formatUtc(checkedAt)}: ${amountText(a, balance)}${moved ? " (LESS than the traced amount: funds have moved since the trace)" : ""}`
+      : "Balance not re-checked: confirm it before acting",
   ].join("\n");
   return (
     <section className="request" aria-label="For a freeze request">
@@ -337,20 +344,16 @@ export function AccountFreezeBlock({ trace: t, node, leads }: { trace: Trace; no
           <Amount units={held} asset={a} />{" "}
           {allocated && <span className="muted small">{t.rule === "poison" ? "upper bound" : "allocation"}</span>}
         </dd>
-        <dt>{native ? "Balance now" : "Balance"}</dt>
+        <dt>Balance now</dt>
         <dd>
-          {native ? (
-            balance !== null ? (
-              <>
-                <Amount units={balance} asset={a} /> <span className="muted small">checked {formatUtc(checkedAt)}</span>
-              </>
-            ) : failed ? (
-              "could not be checked"
-            ) : (
-              "checking…"
-            )
+          {balance !== null ? (
+            <>
+              <Amount units={balance} asset={a} /> <span className="muted small">checked {formatUtc(checkedAt)}</span>
+            </>
+          ) : failed ? (
+            "could not be checked: confirm it before acting"
           ) : (
-            <span className="small">not checked here: confirm the token balance before acting</span>
+            "checking…"
           )}
         </dd>
       </dl>

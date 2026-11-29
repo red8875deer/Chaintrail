@@ -437,3 +437,36 @@ async fn live_blockscout() {
     let recent = b.recent(&eth(EOA), None).await.unwrap();
     assert!(!recent.transfers.is_empty());
 }
+
+/// The USDT contract's owner (Tether): the official USDT and look-alike tokens also called
+/// USDT, among other ERC-20 balances; NFTs left out.
+#[tokio::test]
+async fn token_balances_are_erc20_with_look_alikes_kept() {
+    let (b, f) = api("token_balances");
+    let a = Address::parse(
+        Chain::Ethereum,
+        "0xc6cde7c39eb2f0f0095f41570af89efc2c1ea828",
+    )
+    .unwrap();
+    let t = b.token_balances(&a).await.unwrap();
+    assert_eq!(f.requested("/token-balances"), 1);
+    assert!(t.len() >= 20, "{t:?}");
+    assert!(t.iter().all(|x| x.amount > 0 && x.asset.contract.is_some()));
+    let usdt = Address::parse(
+        Chain::Ethereum,
+        "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    )
+    .unwrap();
+    let official: Vec<_> = t
+        .iter()
+        .filter(|x| x.asset.contract.as_ref() == Some(&usdt))
+        .collect();
+    assert_eq!(official.len(), 1);
+    assert_eq!(official[0].asset.decimals, 6);
+    // Look-alikes: same symbol, other contracts (the UI flags them).
+    let look_alikes = t
+        .iter()
+        .filter(|x| x.asset.symbol == "USDT" && x.asset.contract.as_ref() != Some(&usdt))
+        .count();
+    assert!(look_alikes >= 1, "{t:?}");
+}

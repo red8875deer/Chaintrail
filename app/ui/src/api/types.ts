@@ -772,4 +772,14 @@ export interface AccountAddressView {
   transfers: AddressTransferView[];
   /** Cursor for older movements; null when there are no more. */
   next: string | null;
+  /** Current token balances (first page only). Spam tokens are included: flag look-alikes. */
+  tokens?: TokenBalanceView[] | null;
+  /** Why the token balances could not be listed. */
+  tokens_error?: string | null;
+}
+
+export interface TokenBalanceView {
+  asset: AssetView;
+  /** Base units (decimal string). */
+  amount: Units;
 }

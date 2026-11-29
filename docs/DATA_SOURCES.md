@@ -30,6 +30,7 @@ Code: `ct_providers::Blockscout` (`crates/ct-providers/src/blockscout.rs`), fixt
 | Transaction, its token transfers and internal transactions | `/api/v2/transactions/{h}`, `.../token-transfers`, `.../internal-transactions` |
 | Block hash when the transaction view lacks it | `/api/v2/blocks/{n}` |
 | Address details and counts | `/api/v2/addresses/{a}`, `.../counters`, `.../tabs-counters` |
+| Current ERC-20 balances (address page, freeze block) | `/api/v2/addresses/{a}/token-balances` (NFTs left out) |
 | Tip | `/api/v2/main-page/blocks` |
 | Unfetched internal transactions of 2015-2017 blocks (status `"2"`) | `/api?module=account&action=txlistinternal&startblock=…&endblock=…&offset=1` |
 
@@ -73,7 +74,7 @@ Code: `ct_providers::TronGrid`, `ct_providers::Tronscan`; fixtures in
 | Transaction and its info (fee, result, internal transfers, event logs) | `/wallet/gettransactionbyid?value=…`, `/wallet/gettransactioninfobyid?value=…` |
 | Block hash, tip | `/wallet/getblock?id_or_num=…&detail=false`, `/wallet/getblock?detail=false` |
 | Token decimals and symbol | `/v1/trc20/info?contract_list=…` |
-| Account, contract name | `/v1/accounts/{a}`, `/wallet/getcontract?value=…&visible=true` |
+| Account, contract name, current TRC-20 balances (`trc20`) | `/v1/accounts/{a}`, `/wallet/getcontract?value=…&visible=true` |
 | Tronscan fallback | `/api/account?address=…`, `/api/contract?contract=…`, `/api/token_trc20/transfers?relatedAddress=…&limit=1`, `/api/transaction-info?hash=…`, `/api/block?number=…`, `/api/system/status` |
 | TRC-20 block heights (50 a request) | Tronscan `/api/token_trc20/transfers?relatedAddress=…&contract_address=…&start_timestamp=…&end_timestamp=…&limit=50&start=…` |
 

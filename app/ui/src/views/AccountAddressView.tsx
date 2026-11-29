@@ -3,13 +3,55 @@
 
 import { useEffect, useState } from "react";
 import { call } from "../api/client";
-import type { AccountChain, AddressTransferView } from "../api/types";
+import type { AccountChain, AddressTransferView, TokenBalanceView } from "../api/types";
 import { AccountWho, AssetTag, transferKindHelp, transferKindName } from "../components/account";
 import { Amount, ErrorBox, Id, Loading, useLoad } from "../components/bits";
-import { CHAIN_NAMES } from "../lib/assets";
+import { CHAIN_NAMES, tokenStatus } from "../lib/assets";
 import { formatInt, formatUtc, shortId } from "../lib/format";
 import { href } from "../lib/route";
 import { LabelList } from "./AddressView";
+
+/** Current token balances: official tokens first; look-alikes flagged; the rest folded (anyone
+ * can create a token and send it to any address, so most are spam). */
+function TokenBalances({ chain, tokens, error }: { chain: AccountChain; tokens?: TokenBalanceView[] | null; error?: string | null }) {
+  if (error) return <p className="small muted">Token balances could not be listed ({error}).</p>;
+  if (!tokens) return null;
+  if (tokens.length === 0) return <p className="small muted">No token balances.</p>;
+  const rank = (t: TokenBalanceView) => ({ official: 0, lookalike: 1, other: 2, native: 3 })[tokenStatus(chain, t.asset)];
+  const known = tokens.filter((t) => rank(t) < 2).sort((a, b) => rank(a) - rank(b));
+  const other = tokens.filter((t) => rank(t) >= 2);
+  const row = (t: TokenBalanceView, i: number) => (
+    <tr key={`${t.asset.contract}-${i}`}>
+      <td>
+        <AssetTag chain={chain} asset={t.asset} />
+      </td>
+      <td className="num">
+        <Amount units={t.amount} asset={t.asset} />
+      </td>
+    </tr>
+  );
+  return (
+    <div style={{ marginTop: 10 }}>
+      <h3 className="small">Token balances now</h3>
+      {known.length > 0 && (
+        <table className="ledger">
+          <tbody>{known.map(row)}</tbody>
+        </table>
+      )}
+      {other.length > 0 && (
+        <details>
+          <summary className="small">
+            {other.length} other token{other.length === 1 ? "" : "s"} (anyone can create a token and send it to any address: most are
+            worthless)
+          </summary>
+          <table className="ledger">
+            <tbody>{other.map(row)}</tbody>
+          </table>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function TraceLinks({ chain, address, t }: { chain: AccountChain; address: string; t: AddressTransferView }) {
   if (t.direction === "self") return <span className="muted small">Paid itself</span>;
@@ -138,9 +180,7 @@ export function AccountAddressView({ chain, address }: { chain: AccountChain; ad
                     " The verified name is what its source code calls it: a fact about the code, not about who runs it."}
                 </p>
               )}
-              <p className="small muted" style={{ marginTop: 6 }}>
-                Token balances are not shown here; the activity below lists every asset that moved.
-              </p>
+              <TokenBalances chain={chain} tokens={data.tokens} error={data.tokens_error} />
             </section>
             <section className="panel">
               <div className="panel-head">
