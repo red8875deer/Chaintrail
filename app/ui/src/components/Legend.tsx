@@ -112,7 +112,7 @@ export function Legend({ trace }: { trace: Trace }) {
             <line x1="1" y1="8" x2="15" y2="8" stroke="var(--trail)" strokeWidth="2.5" />
           </svg>
           {account
-            ? 'Funds moved, in the asset of each transfer (thicker = more of the traced amount; "(3 tx)" = 3 transfers combined)'
+            ? 'Funds moved, in the asset of the point they leave (thicker = more of the traced amount; "(3 tx)" = 3 transfers combined)'
             : 'Funds moved (thicker = more; "(3 tx)" = 3 transfers combined)'}
         </li>
         {hasSwap && (

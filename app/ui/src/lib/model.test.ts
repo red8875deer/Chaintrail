@@ -69,9 +69,17 @@ describe.each(views)("account trace model: %s", (_, view) => {
     });
   });
 
-  it("gives every edge one asset and labels it with its symbol", () => {
+  it("labels a line with its asset when it differs from the point it leaves (out of a swap)", () => {
     const d = buildDisplay(t, opts());
-    for (const e of d.elements.filter((e) => e.group === "edges")) expect(String(e.data.label)).toMatch(/ (USDT|ETH|TRX)/);
+    const nodes = new Map(t.graph.nodes.map((n) => [n.id, n]));
+    for (const e of d.elements.filter((e) => e.group === "edges")) {
+      const from = nodes.get(String(e.data.source));
+      const label = String(e.data.label);
+      if (from?.kind === "swap") expect(label).toMatch(/ (USDT|ETH|TRX)/);
+      else if (from) expect(label).not.toMatch(/[A-Z]{3}/);
+    }
+    // Every point says its asset with its amount.
+    for (const n of d.elements.filter((e) => e.group === "nodes")) expect(String(n.data.label)).toMatch(/ (USDT|ETH|TRX)/);
   });
 
   it("exports one CSV row per lead with its asset and the rule, plus fees and small branches", () => {

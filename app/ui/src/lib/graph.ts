@@ -19,7 +19,7 @@ import type { ElementDefinition, StylesheetJsonBlock } from "cytoscape";
 import type { AccountTraceView, TraceView } from "../api/types";
 import { formatUnitsShort, shareBasisPoints, shortId } from "./format";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "./meaning";
-import { type MAsset, type MEdge, type MNode, type Trace, groupByAsset, nodeAmountText, toTrace } from "./model";
+import { type MAsset, type MEdge, type MNode, type Trace, assetKey, groupByAsset, nodeAmountText, toTrace } from "./model";
 
 /** Any trace: the model, or a Bitcoin or account view (converted once, cached). */
 export type AnyTrace = Trace | TraceView | AccountTraceView;
@@ -488,9 +488,15 @@ export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
     inDeg.set(m.target, (inDeg.get(m.target) ?? 0) + 1);
     outDeg.set(m.source, (outDeg.get(m.source) ?? 0) + 1);
   }
-  const unitOnLines = t.chain !== "bitcoin";
+  // A line's amount is in the asset of the point it leaves (shown on that point), so it
+  // carries no unit, as for Bitcoin; lines out of a swap, or with several assets, say theirs.
+  const unitNeeded = (m: Merged) => {
+    if (m.amounts.length !== 1) return true;
+    const from = byId.get(m.members[0]!.source);
+    return !from?.asset || assetKey(from.asset) !== assetKey(m.amounts[0]!.asset);
+  };
   const labelOf = (m: Merged) =>
-    amountsLabel(m.amounts, unitOnLines) +
+    amountsLabel(m.amounts, unitNeeded(m)) +
     (m.members.length > 1 ? (m.source === m.target ? `, to itself ${m.members.length} times` : ` (${m.members.length} tx)`) : "");
   // A fan's stubs are as long as its widest amount needs: the amount sits between the
   // node and the trunk, never over the node or across the trunk.

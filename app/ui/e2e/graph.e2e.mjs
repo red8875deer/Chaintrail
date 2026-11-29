@@ -8,6 +8,7 @@
 // `npx playwright install --with-deps chromium`).
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -29,6 +30,23 @@ const CASES = [
   ["40-hop chain, backward", "txid=a82d60986dda7b3cde8a480a73d0be6a3b07b4554bfe7a93e87637f5b5ae2c08&dir=backward"],
   ["Batch payout, all outputs", "txid=628fb3f0cac80a37f14d54ffc7ab9e6c4e531cd58f87b8f8cb32b65d8e92f06a&dir=forward"],
 ];
+
+/** Ethereum and Tron traces (synthetic fixtures until real recordings replace them): the
+ * link for each, and what must be on the page. */
+function accountCase(name, file, extra = "") {
+  const r = JSON.parse(readFileSync(join(root, "fixtures", file), "utf8")).report;
+  const [hash, rest] = r.seed.split(" → ");
+  const q = new URLSearchParams({ chain: r.chain, hash, to: rest.split(" ")[0], dir: r.direction });
+  if (r.seed_asset.contract) q.set("token", r.seed_asset.contract.value);
+  return { name, query: `${q.toString()}${extra}`, leads: r.leads.length, swaps: r.stats.swaps };
+}
+const ACCOUNT = [
+  accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
+  accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
+  accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),
+  accountCase("Tron backward to newly issued USDT", "synthetic-tron_trace_backward.json"),
+];
+for (const c of ACCOUNT) CASES.push([c.name, c.query, c]);
 
 /** Runs in the page: edges drawn right to left (funds flow left to right). */
 function reversedEdges() {
@@ -97,7 +115,7 @@ const failures = [];
 try {
   await waitForServer();
   const browser = await chromium.launch();
-  for (const [name, query] of CASES) {
+  for (const [name, query, account] of CASES) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
@@ -113,6 +131,17 @@ try {
     if (m.nodeOverlaps.length) fail(`overlapping nodes: ${m.nodeOverlaps.slice(0, 3).join("; ")}`);
     if (m.labelOverlaps.length > MAX_LABEL_OVERLAPS) fail(`${m.labelOverlaps.length} overlapping labels: ${m.labelOverlaps.slice(0, 3).join("; ")}`);
     if (m.leadInView === false) fail("the selected lead is off screen");
+    if (account) {
+      // Every lead is listed (the branches not followed open on request), each amount with
+      // its asset, and every swap is drawn as its own node.
+      for (const b of await page.$$(".group-toggle[aria-expanded='false']")) await b.click();
+      const listed = await page.$$eval(".lead", (els) => els.map((e) => e.textContent ?? ""));
+      if (listed.length !== account.leads) fail(`${listed.length} leads listed, the report has ${account.leads}`);
+      if (listed.some((t) => !/ ?(USDT|ETH|TRX)/.test(t))) fail("a lead without its asset");
+      const swaps = await page.evaluate(() => window.__chaintrailCy.nodes(".swap").length);
+      if (swaps !== account.swaps) fail(`${swaps} swap nodes drawn, the report decoded ${account.swaps}`);
+      if (/rule=poison/.test(query) && !(await page.$(".upper-bound"))) fail("the Poison trace is not marked as an upper bound");
+    }
 
     // Selecting leads must not rearrange what is drawn: a revealed route may push the part
     // of the graph to its right further right (as a block); nothing else moves, and money

@@ -264,7 +264,7 @@ function Board({
 
   const account = trace.chain !== "bitcoin";
   const linesNote = account
-    ? `Amounts on lines are in the asset of each transfer; shares and line widths use the share of the traced ${trace.seedAsset.symbol} they stand for.`
+    ? `Amounts on lines are in the asset of the point they leave (lines out of a swap say their asset); line widths use the share of the traced ${trace.seedAsset.symbol} they stand for.`
     : "Amounts on lines are BTC.";
 
   return (
