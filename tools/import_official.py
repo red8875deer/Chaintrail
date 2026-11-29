@@ -573,7 +573,7 @@ PACKS = [
     dict(id="tether-usdt-issuer", title="Tether USDT issuer (contract owner) on Ethereum and Tron",
          publisher="Read from the ledger (USDT contracts)", category="exchange",
          docs=f"https://eth.blockscout.com/address/{USDT_ETH}?tab=read_contract", extract=ex_tether,
-         licence="Ledger data (public): owner() of the USDT token contracts",
+         licence="Ledger data (public): owner() of the USDT token contracts", as_of="2026-11-28",
          description="The owner of each USDT contract, which receives newly issued USDT and from which "
          "redeemed USDT is burnt. ChainTrail has no 'token issuer' category; 'exchange' is the closest "
          "(Tether issues and redeems USDT for verified customers, so records can be requested). The "
