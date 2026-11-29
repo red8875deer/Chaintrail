@@ -1,0 +1,5 @@
+{
+  "https://api.trongrid.io/wallet/getblock?id_or_num=8442197&detail=false": "tx_usdt-002.json",
+  "https://api.trongrid.io/wallet/gettransactionbyid?value=1c0004bccd78c4be3b304ef5fd7824f9dea3a6a1340968f2fdbead864fa8e759": "tx_usdt-000.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=1c0004bccd78c4be3b304ef5fd7824f9dea3a6a1340968f2fdbead864fa8e759": "tx_usdt-001.json"
+}

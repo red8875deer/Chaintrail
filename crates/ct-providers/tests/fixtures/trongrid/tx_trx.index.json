@@ -1,0 +1,5 @@
+{
+  "https://api.trongrid.io/wallet/getblock?id_or_num=5251381&detail=false": "tx_trx-002.json",
+  "https://api.trongrid.io/wallet/gettransactionbyid?value=78b5e1044c72e378d248dcadffa42556543ed03f18b1c38cbd1f1afddbfc9a3c": "tx_trx-000.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=78b5e1044c72e378d248dcadffa42556543ed03f18b1c38cbd1f1afddbfc9a3c": "tx_trx-001.json"
+}

@@ -12,6 +12,7 @@ pub mod esplora;
 #[cfg(test)]
 mod fixtures;
 pub mod http;
+pub mod trongrid;
 mod window;
 
 pub use account::{AccountProvider, FallbackAccount};
@@ -20,6 +21,7 @@ pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
 pub use http::{HttpClient, HttpConfig, Transport};
+pub use trongrid::TronGrid;
 
 /// A Bitcoin provider using mempool.space with blockstream.info as fallback,
 /// sharing one rate-limited HTTP client.
