@@ -26,8 +26,8 @@ protocols, sanctioned wallets), and get a list of leads instead of a wall of wal
 | Chain    | Assets traced                         | Status                         |
 |----------|---------------------------------------|--------------------------------|
 | Bitcoin  | BTC                                   | available (0.1)                |
-| Ethereum | ETH, USDT, USDC (and any ERC-20)      | Phase 4 (next release)         |
-| Tron     | TRX, USDT (and any TRC-20)            | Phase 4 (next release)         |
+| Ethereum | ETH, USDT, USDC (and any ERC-20)      | available (0.2)                |
+| Tron     | TRX, USDT (and any TRC-20)            | available (0.2)                |
 
 Why these: they carry most of the value in fraud, scam and ransomware cases, and each one
 has a free data source. See [docs/decisions](docs/decisions) for the reasoning.

@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "chaintrail-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ct-service",
  "ct-store",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "ct-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bech32",
  "bs58",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "ct-heuristics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ct-core",
  "serde",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "ct-labels"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ct-core",
  "quick-xml 0.41.0",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "ct-providers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "ct-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ct-core",
  "ct-heuristics",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "ct-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "ct-core",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "ct-trace"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "ct-core",
