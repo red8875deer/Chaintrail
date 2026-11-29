@@ -266,7 +266,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       const key = JSON.stringify(req);
       let v = !fresh ? recent.get(key) : undefined;
       if (!v) {
-        const t = startTrace(req, (p) => id === runId.current && setProgress(p));
+        const t = startTrace("btc_trace", req, (p) => id === runId.current && setProgress(p));
         stopRef.current = t.stop;
         v = await t.result;
         if (stopRef.current === t.stop) stopRef.current = null;

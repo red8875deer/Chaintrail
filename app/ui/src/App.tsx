@@ -4,6 +4,7 @@ import type { StatusView } from "./api/types";
 import { ErrorBox } from "./components/bits";
 import { extractId, formatInt } from "./lib/format";
 import { go, href, useRoute } from "./lib/route";
+import { AccountTxView } from "./views/AccountTxView";
 import { AddressView } from "./views/AddressView";
 import { Home } from "./views/Home";
 import { LabelsView } from "./views/LabelsView";
@@ -44,9 +45,13 @@ export function App() {
     setSearchError(null);
     try {
       const r = await call("resolve", { query: q });
-      if (r.kind === "transaction") go({ page: "tx", txid: r.txid });
-      else if (r.supported) go({ page: "address", address: r.address });
-      else go({ page: "labels", address: r.address });
+      if (r.kind === "transaction") {
+        // Bitcoin and Tron ids look alike: the service says which chain has it.
+        if (r.chain === "bitcoin") go({ page: "tx", txid: r.txid });
+        else go({ page: "atx", chain: r.chain, hash: r.txid });
+      } else if (!r.supported) go({ page: "labels", address: r.address });
+      else if (r.chain === "bitcoin") go({ page: "address", address: r.address });
+      else go({ page: "aaddress", chain: r.chain, address: r.address });
     } catch (err) {
       setSearchError(err);
     }
@@ -65,6 +70,19 @@ export function App() {
       break;
     case "trace":
       page = <TraceView params={route.params} />;
+      break;
+    case "atx":
+      page = <AccountTxView key={`${route.chain}:${route.hash}`} chain={route.chain} hash={route.hash} />;
+      break;
+    case "aaddress":
+    case "atrace":
+      page = (
+        <div className="page">
+          <div className="page-inner">
+            <p className="muted">This page is not available yet.</p>
+          </div>
+        </div>
+      );
       break;
     case "labels":
       page = <LabelsView key={route.address ?? ""} address={route.address} />;
@@ -97,7 +115,7 @@ export function App() {
             aria-label="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Paste a Bitcoin address or transaction id"
+            placeholder="Paste an address or transaction id (Bitcoin, Ethereum, Tron)"
             spellCheck={false}
             autoComplete="off"
           />
@@ -106,7 +124,10 @@ export function App() {
           </button>
         </form>
         <nav className="nav" aria-label="Main">
-          <a href={href({ page: "trace", params: null })} aria-current={route.page === "trace" ? "page" : undefined}>
+          <a
+            href={href({ page: "trace", params: null })}
+            aria-current={route.page === "trace" || route.page === "atrace" ? "page" : undefined}
+          >
             Trace
           </a>
           <a href={href({ page: "labels" })} aria-current={route.page === "labels" ? "page" : undefined}>

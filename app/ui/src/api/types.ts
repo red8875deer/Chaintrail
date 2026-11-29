@@ -709,8 +709,8 @@ export interface AddressTransferView {
   tx_hash: string;
   block_height: number;
   time: number;
-  /** For this address. */
-  direction: "in" | "out";
+  /** For this address; "self" when it paid itself. */
+  direction: "in" | "out" | "self";
   counterparty: string;
   counterparty_label: LabelView | null;
   kind: TransferKind;

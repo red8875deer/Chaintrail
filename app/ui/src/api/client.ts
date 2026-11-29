@@ -101,16 +101,23 @@ export async function call<K extends keyof Commands>(name: K, req: Req<K>): Prom
   }
 }
 
+/** The commands that run a trace (with progress and Stop). */
+export type TraceCommand = "btc_trace" | "account_trace";
+
 /** A trace that can report progress and be stopped (it then ends early with what it found). */
-export interface RunningTrace {
-  result: Promise<Res<"btc_trace">>;
+export interface RunningTrace<K extends TraceCommand = "btc_trace"> {
+  result: Promise<Res<K>>;
   stop: () => void;
 }
 
 /** Start a trace with progress and Stop, in the desktop app and in the browser alike. */
-export function startTrace(req: Req<"btc_trace">, onProgress: (p: TraceProgress) => void): RunningTrace {
+export function startTrace<K extends TraceCommand>(
+  name: K,
+  req: Req<K>,
+  onProgress: (p: TraceProgress) => void,
+): RunningTrace<K> {
   const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-  if (isMock) return { result: call("btc_trace", req), stop: () => {} };
+  if (isMock) return { result: call(name, req), stop: () => {} };
   if (isDesktop) {
     let unlisten: (() => void) | null = null;
     const result = (async () => {
@@ -120,7 +127,7 @@ export function startTrace(req: Req<"btc_trace">, onProgress: (p: TraceProgress)
       });
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        return await invoke<Res<"btc_trace">>("btc_trace", { req, id });
+        return await invoke<Res<K>>(name, { req, id });
       } catch (e) {
         throw asServiceError(e);
       } finally {
@@ -152,7 +159,7 @@ export function startTrace(req: Req<"btc_trace">, onProgress: (p: TraceProgress)
   void poll();
   const result = (async () => {
     try {
-      const res = await fetch("api/btc_trace", {
+      const res = await fetch(`api/${name}`, {
         method: "POST",
         headers: { ...headers, "x-chaintrail-trace-id": id },
         body: JSON.stringify(req),
@@ -168,7 +175,7 @@ export function startTrace(req: Req<"btc_trace">, onProgress: (p: TraceProgress)
         const body = await res.json().catch(() => null);
         throw asServiceError(body ?? { kind: "internal", message: `HTTP ${res.status}` });
       }
-      return (await res.json()) as Res<"btc_trace">;
+      return (await res.json()) as Res<K>;
     } catch (e) {
       if (e instanceof TypeError) {
         throw new ApiError({ kind: "unavailable", message: "Cannot reach ChainTrail. Is `chaintrail serve` still running?" });
