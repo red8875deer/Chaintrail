@@ -43,6 +43,7 @@ function accountCase(name, file, extra = "") {
 }
 const ACCOUNT = [
   accountCase("Ethereum USDT, Exchange 10 hack (real)", "eth_trace_exchange10.json"),
+  accountCase("Tron USDT, Hamas donations to Binance deposits (real)", "tron_trace_hamas.json"),
   accountCase("Ethereum forward through a swap and a deposit address", "synthetic-eth_trace_forward.json"),
   accountCase("Ethereum forward, Poison rule (upper bound)", "synthetic-eth_trace_forward_poison.json", "&rule=poison"),
   accountCase("Ethereum backward through a swap", "synthetic-eth_trace_backward.json"),
