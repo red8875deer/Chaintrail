@@ -336,6 +336,14 @@ async fn oversized_share_or_minimum_is_refused() {
             .unwrap_err();
         assert!(e.to_string().contains("larger than"), "{e}");
     }
+    let zero = TraceConfig {
+        seed_share: Some(0),
+        ..forward()
+    };
+    let e = trace_bitcoin(&p, &NoLabels, seed(), zero, &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("nothing to trace"), "{e}");
     assert_eq!(ct_trace::btc::default_min_amount(540), 5);
     assert_eq!(ct_trace::btc::default_min_amount(50_000_000), 50_000);
     assert_eq!(ct_trace::btc::default_min_amount(200_000), 1_000);

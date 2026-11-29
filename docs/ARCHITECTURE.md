@@ -42,7 +42,7 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | `ct-core` | done (Bitcoin, account chains) | Domain types. No I/O. Everything else depends on it. Account chains: `Transfer` with its `ChainPosition`, `FeePayment`, `AccountSummary`, `AccountTx`, `HistoryPage`. |
 | `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`: `account`, `history`, `tx`, `recent`, `token_balances`). Converts API JSON into `ct-core` types. TronGrid takes TRC-20 block heights from Tronscan's transfer list. |
 | `ct-cli` | `check`, `btc`/`eth`/`tron` `address`, `tx`, `trace`, `labels`, `serve` | Command-line front end. |
-| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache. Confirmed blocks never change, so cached txs are reused forever (account chains: once deeper than 64 / 20 blocks). |
+| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache. Data deep enough below the tip when fetched cannot be reorganised away and is reused forever (Bitcoin 6, Ethereum 64, Tron 20 blocks); data nearer the tip expires like other volatile data. |
 | `ct-heuristics` | Bitcoin done; account: busy wallets, deposit addresses | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
 | `ct-trace` | Bitcoin done; account engine (`account/`) done | Bitcoin engine (`btc.rs`) and account engine (`account/`: allocation rules, timeline replay, swaps, report, graph, in-memory provider and record/replay). |
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |

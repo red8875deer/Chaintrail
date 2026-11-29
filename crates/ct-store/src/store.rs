@@ -80,7 +80,54 @@ const MIGRATIONS: &[&str] = &[
         fetched_at INTEGER NOT NULL,
         PRIMARY KEY (chain, address, cursor)
     );",
+    // 3: reorganisation safety for the Bitcoin cache (`Finality`). finality = 1: every block
+    // the row refers to was at least `BITCOIN_SAFE_DEPTH` below the tip when it was fetched
+    // (served forever); 2: nearer the tip, or the tip was unknown (served while fresh);
+    // 0: written before this column existed (see `CachedBitcoin`).
+    "ALTER TABLE btc_tx ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE btc_outspends ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE btc_address_txs ADD COLUMN finality INTEGER NOT NULL DEFAULT 0;",
 ];
+
+/// Whether a Bitcoin cache row is final (the `finality` column, migration 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Finality {
+    /// Written before finality was recorded.
+    Unknown,
+    /// Every block the row refers to was deep when it was fetched: served forever.
+    Final,
+    /// Near the tip when fetched (or the tip was unknown): served while fresh.
+    NearTip,
+}
+
+impl Finality {
+    pub(crate) fn of(deep: bool) -> Finality {
+        if deep {
+            Finality::Final
+        } else {
+            Finality::NearTip
+        }
+    }
+
+    fn code(self) -> i64 {
+        match self {
+            Finality::Unknown => 0,
+            Finality::Final => 1,
+            Finality::NearTip => 2,
+        }
+    }
+
+    fn from_code(code: i64) -> Finality {
+        match code {
+            1 => Finality::Final,
+            2 => Finality::NearTip,
+            _ => Finality::Unknown,
+        }
+    }
+}
+
+/// A cached row with its finality.
+pub(crate) type FinalRow<T> = Option<(Cached<T>, Finality)>;
 
 /// Handle to the local database. Cheap to clone; clones share one connection.
 #[derive(Clone)]
@@ -159,28 +206,29 @@ impl Store {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn get_tx(&self, txid: &str) -> Result<Option<UtxoTx>, StoreError> {
-        let row = load(&self.conn(), "btc_tx", "txid", txid)?;
-        Ok(row.map(|r| r.value))
+    /// A cached tx with when it was fetched and its finality.
+    pub(crate) fn get_tx(&self, txid: &str) -> Result<FinalRow<UtxoTx>, StoreError> {
+        load_final(&self.conn(), "btc_tx", "txid", txid)
     }
 
-    pub(crate) fn put_tx(&self, txid: &str, tx: &UtxoTx) -> Result<(), StoreError> {
-        save(&self.conn(), "btc_tx", "txid", txid, tx)
+    pub(crate) fn put_tx(&self, txid: &str, tx: &UtxoTx, f: Finality) -> Result<(), StoreError> {
+        save_final(&self.conn(), "btc_tx", "txid", txid, tx, f)
     }
 
     pub(crate) fn get_outspends(
         &self,
         txid: &str,
-    ) -> Result<Option<Cached<Vec<OutputSpend>>>, StoreError> {
-        load(&self.conn(), "btc_outspends", "txid", txid)
+    ) -> Result<FinalRow<Vec<OutputSpend>>, StoreError> {
+        load_final(&self.conn(), "btc_outspends", "txid", txid)
     }
 
     pub(crate) fn put_outspends(
         &self,
         txid: &str,
         spends: &[OutputSpend],
+        f: Finality,
     ) -> Result<(), StoreError> {
-        save(&self.conn(), "btc_outspends", "txid", txid, spends)
+        save_final(&self.conn(), "btc_outspends", "txid", txid, spends, f)
     }
 
     pub(crate) fn get_address_summary(
@@ -204,46 +252,50 @@ impl Store {
         )
     }
 
-    /// The txids of a cached history page (`after_txid` is `""` for the newest page).
+    /// The txids of a cached history page (`after_txid` is `""` for the newest page) and
+    /// its finality.
     pub(crate) fn get_address_page(
         &self,
         address: &str,
         after_txid: &str,
-    ) -> Result<Option<Cached<Vec<String>>>, StoreError> {
-        let row: Option<(String, i64)> = self
+    ) -> Result<FinalRow<Vec<String>>, StoreError> {
+        let row: Option<(String, i64, i64)> = self
             .conn()
             .query_row(
-                "SELECT txids, fetched_at FROM btc_address_txs
+                "SELECT txids, fetched_at, finality FROM btc_address_txs
                  WHERE address = ?1 AND after_txid = ?2",
                 params![address, after_txid],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        row.map(|(json, fetched_at)| decode(&json, fetched_at))
+        row.map(|(json, fetched_at, f)| Ok((decode(&json, fetched_at)?, Finality::from_code(f))))
             .transpose()
     }
 
-    /// Store a history page and each of its transactions (keyed by txid) atomically.
+    /// Store a history page and each of its transactions (keyed by txid, with each one's
+    /// finality) atomically. `f`: the page's finality (final when every tx on it is).
     pub(crate) fn put_address_page(
         &self,
         address: &str,
         after_txid: &str,
-        txs: &[(String, UtxoTx)],
+        txs: &[(String, UtxoTx, Finality)],
+        f: Finality,
     ) -> Result<(), StoreError> {
         let mut conn = self.conn();
         let db = conn.transaction()?;
-        for (txid, tx) in txs {
-            save(&db, "btc_tx", "txid", txid, tx)?;
+        for (txid, tx, tx_f) in txs {
+            save_final(&db, "btc_tx", "txid", txid, tx, *tx_f)?;
         }
-        let txids: Vec<&str> = txs.iter().map(|(id, _)| id.as_str()).collect();
+        let txids: Vec<&str> = txs.iter().map(|(id, _, _)| id.as_str()).collect();
         db.execute(
-            "INSERT OR REPLACE INTO btc_address_txs (address, after_txid, txids, fetched_at)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR REPLACE INTO btc_address_txs (address, after_txid, txids, fetched_at, finality)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 address,
                 after_txid,
                 serde_json::to_string(&txids)?,
-                now_ms()
+                now_ms(),
+                f.code()
             ],
         )?;
         db.commit()?;
@@ -418,6 +470,44 @@ fn load<T: DeserializeOwned>(
         .optional()?;
     row.map(|(json, fetched_at)| decode(&json, fetched_at))
         .transpose()
+}
+
+/// Load a `(key, json, fetched_at, finality)` row. `table` and `key_col` are trusted
+/// identifiers.
+fn load_final<T: DeserializeOwned>(
+    conn: &Connection,
+    table: &str,
+    key_col: &str,
+    key: &str,
+) -> Result<FinalRow<T>, StoreError> {
+    let row: Option<(String, i64, i64)> = conn
+        .query_row(
+            &format!("SELECT json, fetched_at, finality FROM {table} WHERE {key_col} = ?1"),
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(json, fetched_at, f)| Ok((decode(&json, fetched_at)?, Finality::from_code(f))))
+        .transpose()
+}
+
+/// Insert or replace a `(key, json, fetched_at, finality)` row, stamped with the current
+/// time.
+fn save_final<T: Serialize + ?Sized>(
+    conn: &Connection,
+    table: &str,
+    key_col: &str,
+    key: &str,
+    value: &T,
+    f: Finality,
+) -> Result<(), StoreError> {
+    conn.execute(
+        &format!(
+            "INSERT OR REPLACE INTO {table} ({key_col}, json, fetched_at, finality) VALUES (?1, ?2, ?3, ?4)"
+        ),
+        params![key, serde_json::to_string(value)?, now_ms(), f.code()],
+    )?;
+    Ok(())
 }
 
 /// Load a `(json, fetched_at)` row selected by `sql` with string parameters.

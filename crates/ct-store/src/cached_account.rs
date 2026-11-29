@@ -22,11 +22,12 @@ pub const TRON_SAFE_DEPTH: u64 = 20;
 /// How long a fetched tip height is reused for finality decisions.
 const TIP_REUSE: Duration = Duration::from_secs(30);
 
-/// The safe confirmation depth of an account chain.
+/// The safe confirmation depth of a chain.
 pub fn safe_depth(chain: Chain) -> u64 {
     match chain {
         Chain::Tron => TRON_SAFE_DEPTH,
-        Chain::Ethereum | Chain::Bitcoin => ETHEREUM_SAFE_DEPTH,
+        Chain::Ethereum => ETHEREUM_SAFE_DEPTH,
+        Chain::Bitcoin => crate::cached::BITCOIN_SAFE_DEPTH,
     }
 }
 

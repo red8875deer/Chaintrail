@@ -192,6 +192,42 @@ async fn tron_blocks_take_inflows_before_outflows() {
     assert_eq!(l.seed_equivalent, 100_000_000);
 }
 
+/// The same, when the inflow is not the first transfer of its transaction: the replay must
+/// keep the block's order (inflows first), not re-sort by each transfer's place in its own
+/// transaction (which put the outflow, index 0, before the inflow, index 1).
+#[tokio::test]
+async fn tron_blocks_keep_inflows_first_whatever_their_index() {
+    let txs = [
+        victim_pays(),
+        atx(
+            3,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 150_000_000)],
+        ),
+        atx(
+            4,
+            101,
+            0,
+            &eth(9),
+            0,
+            &[
+                (eth(9), eth(8), tok(), 1_000_000),
+                (eth(9), eth(2), tok(), 50_000_000),
+            ],
+        ),
+    ];
+    let tron = MemoryAccount::new(txs)
+        .without_history_tx_index()
+        .with_chain(ct_core::Chain::Tron);
+    let r = run(&tron, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.stats.shortfalls, 0, "{:#?}", r.leads);
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(l.seed_equivalent, 100_000_000, "{:#?}", r.leads);
+}
+
 /// Address 2 already holds 100 untraced tokens, receives the 100 traced, then pays 50 to 4
 /// and 150 to 5.
 fn mixed_wallet() -> MemoryAccount {
@@ -856,6 +892,43 @@ async fn backward_goes_through_swaps() {
     assert_eq!(start[0].address, eth(1).to_string());
 }
 
+/// A Safe multisig is a contract that holds its owners' funds like a plain address: funds
+/// are followed through it, while another contract ends the trace.
+#[tokio::test]
+async fn smart_contract_wallets_are_followed_through() {
+    let txs = [
+        victim_pays(),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_000)],
+        ),
+        atx(
+            3,
+            102,
+            0,
+            &eth(7),
+            0,
+            &[(eth(3), eth(4), tok(), 100_000_000)],
+        ),
+    ];
+    let safe = MemoryAccount::new(txs.clone()).with_contract(&eth(3), Some("GnosisSafeProxy"));
+    let r = run(&safe, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].address, Some(eth(4)));
+    assert_eq!(r.leads[0].kind, LeadKind::AtRest);
+    assert_eq!(r.leads[0].claim, Claim::Fact);
+
+    let pool = MemoryAccount::new(txs).with_contract(&eth(3), Some("UniswapV2Pair"));
+    let r = run(&pool, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].address, Some(eth(3)));
+    assert_eq!(r.leads[0].kind, LeadKind::Endpoint);
+}
+
 #[tokio::test]
 async fn bad_seeds_are_refused() {
     let p = MemoryAccount::new([victim_pays()]);
@@ -873,6 +946,20 @@ async fn bad_seeds_are_refused() {
     )
     .await;
     assert!(e.is_err());
+    // A share of 0 is refused, never read as "the whole transfer".
+    let e = trace_account(
+        &p,
+        &NoLabels,
+        seed_to(2, 1),
+        AccountTraceConfig {
+            seed_share: Some(0),
+            ..fwd()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert!(e.to_string().contains("nothing to trace"), "{e}");
 }
 
 /// Small deterministic pseudo-random generator (no extra dependency).

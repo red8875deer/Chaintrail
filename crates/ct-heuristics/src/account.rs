@@ -33,6 +33,23 @@ pub fn service_from_account(s: &AccountSummary) -> Option<ServiceHint> {
     })
 }
 
+/// Verified contract names of smart-contract wallets: contracts that hold their owners' funds
+/// the way a plain address does (a Safe multisig: `GnosisSafeProxy` for Safe 1.0 to 1.3,
+/// `SafeProxy` for 1.4). Funds in one are not pooled with other people's; payments out of it
+/// are its owners', so a trace follows them as through any wallet (TRACING.md §4).
+pub const CONTRACT_WALLET_NAMES: &[&str] = &["GnosisSafeProxy", "SafeProxy"];
+
+/// Whether a contract is a smart-contract wallet, by its verified name (exact match: a
+/// contract can name itself anything, but only a verified source carries this name, and the
+/// wallet is followed, never stopped at, so a false match costs a longer trace, not a wrong
+/// endpoint).
+pub fn contract_wallet(s: &AccountSummary) -> bool {
+    s.is_contract
+        && s.contract_name
+            .as_deref()
+            .is_some_and(|n| CONTRACT_WALLET_NAMES.contains(&n.trim()))
+}
+
 /// One movement of an address's history of one asset, as the deposit check sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Move<'a> {
@@ -121,6 +138,35 @@ pub fn deposit_pattern(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn safe_multisigs_are_wallets() {
+        let mut s = AccountSummary {
+            address: Address::parse(
+                ct_core::Chain::Ethereum,
+                "0x1db92e2eebc8e0c075a02bea49a2935bcd2dfcf4",
+            )
+            .unwrap(),
+            is_contract: true,
+            contract_name: Some("GnosisSafeProxy".into()),
+            tx_count: 10,
+            token_transfer_count: 0,
+            balance: 0,
+            first_seen: None,
+            last_seen: None,
+        };
+        assert!(contract_wallet(&s));
+        s.contract_name = Some("SafeProxy".into());
+        assert!(contract_wallet(&s));
+        s.contract_name = Some("UniswapV2Pair".into());
+        assert!(!contract_wallet(&s));
+        s.contract_name = None;
+        assert!(!contract_wallet(&s));
+        s.contract_name = Some("SafeProxy".into());
+        s.is_contract = false;
+        assert!(!contract_wallet(&s));
+    }
+
     use super::*;
     use ct_core::Chain;
 

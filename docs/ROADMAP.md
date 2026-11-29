@@ -21,7 +21,8 @@ Dates are not committed; quality is.
 - [ ] Golden cases from public documents (moved to Phase 2: needs sourced labels)
 
 ### Follow-ups found during Phase 1
-- [ ] Reorg safety: cache transactions forever only after ~6 confirmations
+- [x] Reorg safety: Bitcoin data is cached forever only once 6 blocks deep when fetched (nearer the tip it expires
+      like other volatile data; rows from older versions are trusted only if fetched a day after their block)
 - [ ] Calibrate heuristic weights against labelled data and publish error rates
 - [ ] Change detection: fresh-address and fiat-round-amount signals
 - [ ] Let the user "continue through" a detected service or CoinJoin from a lead

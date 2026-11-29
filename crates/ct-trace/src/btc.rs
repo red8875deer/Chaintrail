@@ -143,6 +143,11 @@ pub async fn trace_bitcoin(
     };
     // Continuing an earlier trace: only its share of the seed is followed. A share larger
     // than the seed means the continuation was set up wrongly: say so, never clip silently.
+    if config.seed_share == Some(0) {
+        return Err(ProviderError::InvalidInput(
+            "the share to follow is 0 sats: there is nothing to trace".into(),
+        ));
+    }
     if let Some(share) = config.seed_share
         && share > full_amount
     {

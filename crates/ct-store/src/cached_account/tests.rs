@@ -371,4 +371,5 @@ async fn corrupt_rows_are_misses() {
 fn safe_depths() {
     assert_eq!(safe_depth(Chain::Ethereum), 64);
     assert_eq!(safe_depth(Chain::Tron), 20);
+    assert_eq!(safe_depth(Chain::Bitcoin), 6);
 }
