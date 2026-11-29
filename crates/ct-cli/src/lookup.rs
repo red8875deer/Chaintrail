@@ -238,7 +238,7 @@ pub async fn btc_tx(
     Ok(out)
 }
 
-fn describe_label(l: &ct_core::Label) -> String {
+pub(crate) fn describe_label(l: &ct_core::Label) -> String {
     let source = match &l.claim {
         ct_core::Claim::Attribution { source, .. } => source.as_str(),
         _ => "inferred",

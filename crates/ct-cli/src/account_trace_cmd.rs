@@ -1,6 +1,4 @@
 //! `chaintrail eth trace` / `chaintrail tron trace`: account-chain traces (ADR-0012).
-// Wired into the `eth` / `tron` subcommands when the Ethereum and Tron sources land.
-#![allow(dead_code)]
 
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write as _};
