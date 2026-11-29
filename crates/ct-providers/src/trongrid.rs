@@ -46,7 +46,7 @@ use crate::http::{HttpClient, Transport, get_json};
 use crate::window::{self, Dir, Reach};
 
 /// Block-height lookups (`gettransactioninfobyid`) for TRC-20 rows run this many at a time.
-const HEIGHT_LOOKUPS_IN_FLIGHT: usize = 4;
+const HEIGHT_LOOKUPS_IN_FLIGHT: usize = 2;
 
 /// Rows asked per list request (TronGrid's maximum).
 pub const LIST_LIMIT: usize = 200;
