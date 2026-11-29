@@ -1,13 +1,13 @@
 //! The SQLite database: opening, schema migrations, and raw access to the cache tables.
 //!
 //! This layer only stores and loads rows. Whether a row may be served (freshness, finality)
-//! is decided by [`crate::CachedBitcoin`].
+//! is decided by [`crate::CachedBitcoin`] and [`crate::CachedAccount`].
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ct_core::{AddressSummary, OutputSpend, UtxoTx};
+use ct_core::{AccountSummary, AccountTx, AddressSummary, HistoryPage, OutputSpend, UtxoTx};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -41,6 +41,44 @@ const MIGRATIONS: &[&str] = &[
         txids      TEXT NOT NULL,
         fetched_at INTEGER NOT NULL,
         PRIMARY KEY (address, after_txid)
+    );",
+    // 2: account-chain cache (Ethereum, Tron). `chain` is `Chain::as_str`; `json` a
+    // serialised `ct-core` type; `fetched_at` Unix ms.
+    "CREATE TABLE acct_tx (
+        chain      TEXT NOT NULL,
+        hash       TEXT NOT NULL,
+        json       TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (chain, hash)
+    );
+    CREATE TABLE acct_summary (
+        chain      TEXT NOT NULL,
+        address    TEXT NOT NULL,
+        json       TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (chain, address)
+    );
+    -- One page of an address's history of one asset ('' = native coin, else the token
+    -- contract) from a cursor ('' = first page). final = 1: only blocks deeper than the
+    -- chain's safe confirmation depth, served forever.
+    CREATE TABLE acct_history (
+        chain      TEXT NOT NULL,
+        address    TEXT NOT NULL,
+        asset      TEXT NOT NULL,
+        cursor     TEXT NOT NULL,
+        json       TEXT NOT NULL,
+        final      INTEGER NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (chain, address, asset, cursor)
+    );
+    -- One page of an address's recent activity (newest first) from a cursor.
+    CREATE TABLE acct_recent (
+        chain      TEXT NOT NULL,
+        address    TEXT NOT NULL,
+        cursor     TEXT NOT NULL,
+        json       TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (chain, address, cursor)
     );",
 ];
 
@@ -212,6 +250,138 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn get_acct_tx(
+        &self,
+        chain: &str,
+        hash: &str,
+    ) -> Result<Option<Cached<AccountTx>>, StoreError> {
+        load_rows(
+            &self.conn(),
+            "SELECT json, fetched_at FROM acct_tx WHERE chain = ?1 AND hash = ?2",
+            &[chain, hash],
+        )
+    }
+
+    pub(crate) fn put_acct_tx(
+        &self,
+        chain: &str,
+        hash: &str,
+        tx: &AccountTx,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO acct_tx (chain, hash, json, fetched_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![chain, hash, serde_json::to_string(tx)?, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn get_acct_summary(
+        &self,
+        chain: &str,
+        address: &str,
+    ) -> Result<Option<Cached<AccountSummary>>, StoreError> {
+        load_rows(
+            &self.conn(),
+            "SELECT json, fetched_at FROM acct_summary WHERE chain = ?1 AND address = ?2",
+            &[chain, address],
+        )
+    }
+
+    pub(crate) fn put_acct_summary(
+        &self,
+        chain: &str,
+        address: &str,
+        summary: &AccountSummary,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO acct_summary (chain, address, json, fetched_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![chain, address, serde_json::to_string(summary)?, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// A cached history page and whether it is final.
+    pub(crate) fn get_acct_history(
+        &self,
+        chain: &str,
+        address: &str,
+        asset: &str,
+        cursor: &str,
+    ) -> Result<Option<(Cached<HistoryPage>, bool)>, StoreError> {
+        let row: Option<(String, i64, bool)> = self
+            .conn()
+            .query_row(
+                "SELECT json, fetched_at, final FROM acct_history
+                 WHERE chain = ?1 AND address = ?2 AND asset = ?3 AND cursor = ?4",
+                params![chain, address, asset, cursor],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(json, at, fin)| Ok((decode(&json, at)?, fin)))
+            .transpose()
+    }
+
+    pub(crate) fn put_acct_history(
+        &self,
+        key: [&str; 4],
+        page: &HistoryPage,
+        is_final: bool,
+    ) -> Result<(), StoreError> {
+        let [chain, address, asset, cursor] = key;
+        self.conn().execute(
+            "INSERT OR REPLACE INTO acct_history
+             (chain, address, asset, cursor, json, final, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                chain,
+                address,
+                asset,
+                cursor,
+                serde_json::to_string(page)?,
+                is_final,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn get_acct_recent(
+        &self,
+        chain: &str,
+        address: &str,
+        cursor: &str,
+    ) -> Result<Option<Cached<HistoryPage>>, StoreError> {
+        load_rows(
+            &self.conn(),
+            "SELECT json, fetched_at FROM acct_recent
+             WHERE chain = ?1 AND address = ?2 AND cursor = ?3",
+            &[chain, address, cursor],
+        )
+    }
+
+    pub(crate) fn put_acct_recent(
+        &self,
+        chain: &str,
+        address: &str,
+        cursor: &str,
+        page: &HistoryPage,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO acct_recent (chain, address, cursor, json, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                chain,
+                address,
+                cursor,
+                serde_json::to_string(page)?,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn execute_for_test(&self, sql: &str) {
         self.conn().execute_batch(sql).expect("test SQL failed");
@@ -245,6 +415,21 @@ fn load<T: DeserializeOwned>(
             [key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
+        .optional()?;
+    row.map(|(json, fetched_at)| decode(&json, fetched_at))
+        .transpose()
+}
+
+/// Load a `(json, fetched_at)` row selected by `sql` with string parameters.
+fn load_rows<T: DeserializeOwned>(
+    conn: &Connection,
+    sql: &str,
+    keys: &[&str],
+) -> Result<Option<Cached<T>>, StoreError> {
+    let row: Option<(String, i64)> = conn
+        .query_row(sql, rusqlite::params_from_iter(keys.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .optional()?;
     row.map(|(json, fetched_at)| decode(&json, fetched_at))
         .transpose()
@@ -350,6 +535,31 @@ mod tests {
         // Running again is a no-op.
         migrate(&mut store.conn()).unwrap();
         assert_eq!(user_version(&store), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn version_1_database_is_upgraded_in_place() {
+        // A cache written by a release with only the Bitcoin tables.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO btc_tx (txid, json, fetched_at) VALUES ('a', '{}', 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let v: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len() as i64);
+        // Old rows are kept; the new tables exist.
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM btc_tx", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+        conn.execute_batch("SELECT * FROM acct_history; SELECT * FROM acct_tx;")
+            .unwrap();
     }
 
     #[test]

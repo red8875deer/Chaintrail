@@ -450,9 +450,7 @@ impl TronGrid {
                 // TRC-10 transfers, staking, votes, account changes: no TRX transfer.
                 _ => None,
             };
-            if let Some((to, amount)) = top
-                && (&owner == address || &to == address)
-            {
+            if let Some((to, amount)) = top.filter(|(to, _)| &owner == address || to == address) {
                 page.transfers.push(Transfer {
                     tx_hash: hash.clone(),
                     index: 0,
