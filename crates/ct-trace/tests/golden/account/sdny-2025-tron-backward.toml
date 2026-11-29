@@ -10,7 +10,10 @@ status = """Verified against the complaint (prefixes) and the chain (2026-11-28)
 USDT from pass-through TGkNW…, which had received 9M of it from TWzSiPt… (an address beginning TWzSi, \
 as the complaint prints). TGkNW's only payment is this one, so the backward amounts are facts up to \
 TWzSi. TWzSi (541 transactions, 240 token transfers) is below the busy-wallet threshold, so the trace \
-goes on through it to the wallets that funded it (recorded 2026-11-29)."""
+goes on through it to the wallets that funded it (recorded 2026-11-29). The seed is the 12.5M USDT \
+TVmYF received on 14 May 2025, its activation day (¶51c); ¶52 lists it frozen on 15 June 2025 \
+holding 1,500,000 USDT, so most of it had moved on by then (re-read 2026-11-29; the complaint is \
+1:26-cv-08010, filed 09/14/26)."""
 recording = "sdny-2025-tron-backward.json"
 
 [trace]

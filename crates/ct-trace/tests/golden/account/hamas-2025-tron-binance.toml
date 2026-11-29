@@ -7,11 +7,16 @@ quote = """¶75: "Target Property 35 sent $83,700 of the funds it consolidated t
 ¶76: "Target Property 36 transferred 43,610 USDT out within 20 minutes to two Binance Accounts: \
 approximately $23,600 in USDT went to TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS (Binance User 419517072 or \
 Target Property 37), and approximately $20,000 in USDT went to Binance User 128863638.\""""
-status = """Verified against the affidavit and the chain (2026-11-28). TP35 = TAZEkqkj…, TP36 = \
-TL192dbA… and TKmyTR… are the affidavit's own addresses; TBqMnL… is matched to "Binance User \
-128863638" by amount (20,005.46 USDT) and time (2 minutes after TP36 received the funds). Dust from \
-look-alike addresses reached TP36 between its two payments, so amounts after it are pro-rata \
-allocations a few cents below the transfers."""
+status = """Verified against the affidavit and the chain (2026-11-28; re-read 2026-11-29). TP35 = \
+TAZEkqkj…, TP36 = TL192dbA… and TKmyTR… are the affidavit's own addresses; TBqMnL… is matched to \
+"Binance User 128863638" by amount and time: ¶77 "received approximately 20,005 USDT from Target \
+Property 36" and ¶82 "a 20,005 USDT transfer directly from Target Property 36 on April 14, 2025"; the \
+chain shows 20,005.464435 USDT 2 minutes after TP36 received the funds. The affidavit gives TP37's \
+amount three ways: about $23,600 (¶76), about 23,602 USDT (¶77) and "a single 23,206 USDT transfer" \
+(¶78, apparently a typo); the chain shows one transfer of 23,605.985034 USDT. ¶76 says TP36 \
+"received USDT from only Target Property 35"; dust from look-alike addresses (0.02 USDT) also \
+reached it between its two payments, so the pro-rata amounts after it are allocations, and at \
+least 23,605.965029 USDT of TP37's transfer is TP35's funds whatever the rule."""
 recording = "hamas-2025-tron-binance.json"
 
 [trace]
