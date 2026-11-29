@@ -8,6 +8,8 @@ export type Confidence = "low" | "medium" | "high" | "certain";
 export type Direction = "forward" | "backward";
 export type EntityCategory =
   | "exchange"
+  /** A token's issuer (e.g. the USDT contract owner, where redeemed tokens end). */
+  | "token_issuer"
   | "mixer"
   | "bridge"
   | "dex"

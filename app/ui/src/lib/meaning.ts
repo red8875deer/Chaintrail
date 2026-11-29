@@ -5,6 +5,7 @@ import type { Chain, Claim, Confidence, EntityCategory, FlowRole, LeadKind, Node
 
 export const CATEGORY_NAMES: Record<EntityCategory, string> = {
   exchange: "Exchange",
+  token_issuer: "Token issuer",
   mixer: "Mixer",
   bridge: "Bridge",
   dex: "Decentralised exchange (DEX)",
@@ -27,6 +28,7 @@ export const CATEGORY_NAMES: Record<EntityCategory, string> = {
 /** Categories in the order the label form lists them. */
 export const CATEGORY_ORDER: EntityCategory[] = [
   "exchange",
+  "token_issuer",
   "swap_service",
   "mixer",
   "bridge",
@@ -129,6 +131,10 @@ export function leadKindExplanation(
         : "The address paid out more than its history shows it received: the rest came from credits that are not transfers (rewards, withdrawals, bridge or contract credits). The trace cannot follow them further back.";
     if (kind.kind === "endpoint" && /^Sent to a contract/.test(title))
       return "The funds were sent to a contract. A contract pools many users' funds, so which of its later payments carried them cannot be told; the trace stops here. A verified contract name, if shown, is a fact about the code, not about who runs it.";
+    if (kind.kind === "endpoint" && category === "token_issuer")
+      return back
+        ? "The tokens came from their issuer's wallet (issued or paid out by the issuer). The issuer keeps records of who received them."
+        : "The funds reached the token's issuer (for example, tokens redeemed or sent back). The issuer keeps records and can be asked who sent them.";
     if (kind.kind === "endpoint" && /deposit address/.test(title))
       return back
         ? "The funds came from a service's deposit address. The trace stops here."
@@ -275,7 +281,7 @@ export const NODE_STYLES: Record<NodeStyleKey, NodeStyleInfo> = {
   exchange: { name: "Exchange", description: "Custodial exchange" },
   mining: { name: "Mining", description: "Mining pool or newly mined coins" },
   defi: { name: "DeFi, DEX, bridge or swap", description: "Swap or cross-chain service" },
-  service: { name: "Other known service", description: "Payment processor, wallet, gambling" },
+  service: { name: "Other known service", description: "Payment processor, wallet, gambling, token issuer" },
   unidentified: {
     name: "Unidentified service",
     description: "Detected by behaviour; owner unknown",
@@ -297,7 +303,7 @@ export function categoryStyle(c: EntityCategory): NodeStyleKey | null {
   if (c === "exchange") return "exchange";
   if (c === "mining_pool") return "mining";
   if (c === "defi" || c === "dex" || c === "bridge" || c === "swap_service") return "defi";
-  if (c === "payment_processor" || c === "wallet_service" || c === "gambling") return "service";
+  if (c === "payment_processor" || c === "wallet_service" || c === "gambling" || c === "token_issuer") return "service";
   if (c === "unknown_service") return "unidentified";
   return null; // individual: shown as a plain address with its label text
 }
