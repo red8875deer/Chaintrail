@@ -482,7 +482,7 @@ impl AppService {
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<AccountTraceView> {
         let p = self.account_provider(req.chain)?;
-        let stoppable = StopAccount { inner: p, stop };
+        let stoppable = ct_providers::account::Stoppable::new(p, stop);
         self.account_trace_with(&stoppable, req, progress).await
     }
 
@@ -767,75 +767,6 @@ fn open_cache(path: &std::path::Path, warnings: &mut Vec<String>) -> Option<ct_s
         "The cache could not be opened ({first}); running without it (slower, nothing is kept)."
     ));
     None
-}
-
-/// An account source that gives up as soon as `stop` is set, also mid-request: the trace
-/// then reports the branches still open as stopped.
-struct StopAccount<'a> {
-    inner: &'a dyn AccountProvider,
-    stop: &'a std::sync::atomic::AtomicBool,
-}
-
-impl StopAccount<'_> {
-    async fn guard<T>(
-        &self,
-        call: impl std::future::Future<Output = std::result::Result<T, ProviderError>>,
-    ) -> std::result::Result<T, ProviderError> {
-        use std::sync::atomic::Ordering;
-        let stopped = || self.stop.load(Ordering::Relaxed);
-        if stopped() {
-            return Err(ProviderError::Cancelled);
-        }
-        let watch = async {
-            while !stopped() {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        };
-        tokio::select! {
-            r = call => match r {
-                Err(_) if stopped() => Err(ProviderError::Cancelled),
-                r => r,
-            },
-            () = watch => Err(ProviderError::Cancelled),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl AccountProvider for StopAccount<'_> {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-    fn chain(&self) -> Chain {
-        self.inner.chain()
-    }
-    async fn tip_height(&self) -> std::result::Result<u64, ProviderError> {
-        self.guard(self.inner.tip_height()).await
-    }
-    async fn account(
-        &self,
-        address: &Address,
-    ) -> std::result::Result<ct_core::AccountSummary, ProviderError> {
-        self.guard(self.inner.account(address)).await
-    }
-    async fn history(
-        &self,
-        address: &Address,
-        token: Option<&Address>,
-        cursor: Option<&str>,
-    ) -> std::result::Result<ct_core::HistoryPage, ProviderError> {
-        self.guard(self.inner.history(address, token, cursor)).await
-    }
-    async fn tx(&self, hash: &str) -> std::result::Result<ct_core::AccountTx, ProviderError> {
-        self.guard(self.inner.tx(hash)).await
-    }
-    async fn recent(
-        &self,
-        address: &Address,
-        cursor: Option<&str>,
-    ) -> std::result::Result<ct_core::HistoryPage, ProviderError> {
-        self.guard(self.inner.recent(address, cursor)).await
-    }
 }
 
 pub fn date(unix: u64) -> String {
