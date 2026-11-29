@@ -139,6 +139,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `wormhole` | 3 | 0 | bridge | 2026-10-27 | https://wormhole.com/docs/products/reference/contract-addresses/ | wormhole-foundation/wormhole-sdk-ts (Apache-2.0) |
 | `bttc-bridge` | 6 | 6 | bridge | 2025-07-16 | https://doc.bt.io/docs/smartcontract/genesis-contracts | bttcprotocol/bttc-docs (no licence file) |
 | `tornado-cash-pools` | 20 | 0 | mixer | 2022-07-02 | https://github.com/tornadocash/tornado-cli/blob/master/config.js | tornadocash/tornado-cli (ISC (package.json)) |
+| `tether-usdt-issuer` | 1 | 1 | exchange | 2026-11-28 | https://eth.blockscout.com/address/0xdac17f958d2ee523a2206206994597c13d831ec7?tab=read_contract | Ledger data (public): owner() of the USDT token contracts |
 
 ### Official sources considered and not used
 
