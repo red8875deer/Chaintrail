@@ -88,3 +88,96 @@ describe("shortSeed", () => {
     expect(shortSeed(`${tx} → bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq`)).toBe("fc78327d…f1b264 → bc1qar0s…zwf5mdq".replace("zwf5mdq", "wf5mdq"));
   });
 });
+
+describe("amounts of any asset (BigInt only)", async () => {
+  const { formatUnits, formatUnitsShort, formatAmount, parseUnits, plainUnits, unitsParts } = await import("./format");
+  const WEI = 10n ** 18n;
+
+  it("formats wei exactly, from strings that do not fit a JavaScript number", () => {
+    expect(formatUnits("1500000000000000000", 18)).toBe("1.50");
+    expect(formatUnits(1n, 18)).toBe("0.000000000000000001");
+    expect(formatUnits("39950600123456789012", 18)).toBe("39.950600123456789012");
+    expect(formatUnits(-(WEI / 4n), 18)).toBe("-0.25");
+    expect(formatAmount("250000000000", { symbol: "USDT", decimals: 6 })).toBe("250,000.00 USDT");
+  });
+
+  it("groups and keeps huge values exact (spam tokens, u128 max)", () => {
+    expect(formatUnits("340282366920938463463374607431768211455", 18)).toBe(
+      "340,282,366,920,938,463,463.374607431768211455",
+    );
+    expect(formatUnits("1000000000000000000000000000000", 18)).toBe("1,000,000,000,000.00");
+  });
+
+  it("handles 0 decimals and more than 30", () => {
+    expect(formatUnits("12345", 0)).toBe("12,345");
+    expect(formatUnits("15", 1)).toBe("1.5");
+    expect(formatUnits("10", 1)).toBe("1.0");
+    expect(formatUnits(10n ** 30n, 30)).toBe("1.00");
+    expect(formatUnits(1n, 36)).toBe(`0.${"0".repeat(35)}1`);
+    expect(unitsParts("1200000", 6)).toEqual({ sign: "", whole: "1", decimals: "20", zeros: "0000" });
+    expect(unitsParts("7", 0)).toEqual({ sign: "", whole: "7", decimals: "", zeros: "" });
+  });
+
+  it("is the same as the BTC helpers at 8 decimals", () => {
+    for (const v of [0, 1, 546, 4_976_631, 6_369_998_561, 2_100_000_000_000_000]) {
+      expect(formatUnits(v, 8)).toBe(formatBtc(v));
+      expect(formatUnitsShort(v, 8)).toBe(formatBtcShort(v));
+    }
+  });
+
+  it("compacts graph labels: 2 decimals, 4 decimals, then exact or 4 significant digits", () => {
+    expect(formatUnitsShort("39950600000000000000", 18)).toBe("39.95");
+    expect(formatUnitsShort("123450000000000", 18)).toBe("0.0001");
+    expect(formatUnitsShort("123456789", 18)).toBe("0.0000000001235");
+    expect(formatUnitsShort("1234", 18)).toBe("0.000000000000001234");
+    expect(formatUnitsShort("0", 18)).toBe("0");
+    // Up to 8 decimals small amounts stay exact (all digits).
+    expect(formatUnitsShort("50", 6)).toBe("0.000050");
+    expect(formatUnitsShort("120000000000", 6)).toBe("120,000.00");
+    expect(formatUnitsShort("5", 0)).toBe("5");
+    expect(formatUnitsShort("9999999", 6)).toBe("10.00");
+  });
+
+  it("parses typed amounts for the asset's decimals, never rounding", () => {
+    expect(parseUnits("0.5", 18)).toBe(WEI / 2n);
+    expect(parseUnits("1,000.25", 6)).toBe(1_000_250_000n);
+    expect(parseUnits("0,5", 6)).toBe(500_000n);
+    expect(parseUnits(".000001", 6)).toBe(1n);
+    expect(parseUnits("1.1234567", 6)).toBeNull();
+    expect(parseUnits("5", 0)).toBe(5n);
+    expect(parseUnits("5.1", 0)).toBeNull();
+    expect(parseUnits("", 6)).toBeNull();
+    expect(parseUnits("1e5", 6)).toBeNull();
+  });
+
+  it("writes plain numbers for data tools", () => {
+    expect(plainUnits("1500000", 6)).toBe("1.500000");
+    expect(plainUnits("5", 0)).toBe("5");
+    expect(plainUnits(-1n, 18)).toBe("-0.000000000000000001");
+  });
+});
+
+describe("account-chain ids", async () => {
+  const { extractId, isAccountTxHash, looksLikeAccountAddress, shortSeed } = await import("./format");
+  const H = `0x${"ab".repeat(32)}`;
+  it("keeps the 0x of Ethereum hashes in explorer links", () => {
+    expect(extractId(`https://etherscan.io/tx/${H}`)).toBe(H);
+    expect(extractId(`https://tronscan.org/#/transaction/${"cd".repeat(32)}`)).toBe("cd".repeat(32));
+    expect(extractId("https://etherscan.io/address/0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(
+      "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    );
+  });
+  it("tells account addresses and hashes apart", () => {
+    expect(looksLikeAccountAddress("0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(true);
+    expect(looksLikeAccountAddress("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")).toBe(true);
+    expect(looksLikeAccountAddress(H)).toBe(false);
+    expect(isAccountTxHash(H)).toBe(true);
+    expect(isAccountTxHash("cd".repeat(32))).toBe(true);
+    expect(isAccountTxHash("0xdac17f958d2ee523a2206206994597c13d831ec7")).toBe(false);
+  });
+  it("shortens account seeds and keeps their asset", () => {
+    expect(shortSeed(`${H} → 0xdac17f958d2ee523a2206206994597c13d831ec7 (USDT)`)).toBe(
+      "0xababab…ababab → 0xdac17f…831ec7 (USDT)",
+    );
+  });
+});

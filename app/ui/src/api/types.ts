@@ -1,6 +1,7 @@
 // The UI contract. Mirrors crates/ct-service/src/views.rs and the serde shapes of
-// ct-core / ct-trace types exactly. Amounts are base units (sats) as numbers; times are
-// Unix seconds. Change this file only together with the Rust side.
+// ct-core / ct-trace types exactly. Bitcoin amounts are base units (sats) as numbers;
+// Ethereum and Tron amounts are base units as decimal strings (`Units`). Times are Unix
+// seconds. Change this file only together with the Rust side.
 
 export type Chain = "bitcoin" | "ethereum" | "tron";
 export type Confidence = "low" | "medium" | "high" | "certain";
@@ -436,4 +437,295 @@ export interface Commands {
   label_packs: [Record<string, never>, PackView[]];
   label_add: [AddLabelRequest, LabelView[]];
   update_ofac: [Record<string, never>, OfacUpdateView];
+  account_tx: [AccountTxRequest, AccountTxView];
+  account_trace: [AccountTraceRequest, AccountTraceView];
+  /** Defined in views.rs; the service method arrives later (the page says so until then). */
+  account_address: [AccountAddressRequest, AccountAddressView];
+}
+
+// ---- Ethereum and Tron (account chains, ADR-0012) -------------------------------------
+//
+// Every amount is a whole number of base units of its asset (wei, sun, token units) written
+// as a decimal string: wei do not fit a JavaScript number. Format with the BigInt helpers in
+// lib/format.ts (`formatUnits`), never with Number arithmetic.
+
+/** Base units of an asset as a decimal string, e.g. "1500000000000000000" (1.5 ETH). */
+export type Units = string;
+
+export type AccountChain = Exclude<Chain, "bitcoin">;
+
+/** How the traced part of each payment from a mixed address is chosen (TRACING.md §5). */
+export type AllocationRule = "pro_rata" | "fifo" | "lifo" | "libr" | "poison";
+
+export type TransferKind = "native" | "internal" | "token";
+
+/** An asset as the UI shows it (views.rs `AssetView`). */
+export interface AssetView {
+  symbol: string;
+  decimals: number;
+  /** Token contract; null for the native coin. */
+  contract: string | null;
+}
+
+/** An asset as serialised by ct-core (`Asset`): inside trace reports and graphs. */
+export interface Asset {
+  chain: Chain;
+  symbol: string;
+  decimals: number;
+  contract: Address | null;
+}
+
+export interface AccountTxRequest {
+  chain: AccountChain;
+  hash: string;
+}
+
+export interface TransferView {
+  /** Position in the transaction. */
+  index: number;
+  kind: TransferKind;
+  from: string;
+  to: string;
+  from_label: LabelView | null;
+  to_label: LabelView | null;
+  asset: AssetView;
+  amount: Units;
+}
+
+export interface AccountTxView {
+  chain: AccountChain;
+  hash: string;
+  block: BlockRef | null;
+  success: boolean;
+  from: string;
+  /** null for a contract creation. */
+  to: string | null;
+  from_label: LabelView | null;
+  to_label: LabelView | null;
+  /** Fee in the native coin's base units. */
+  fee: Units;
+  fee_asset: AssetView;
+  method: string | null;
+  transfers: TransferView[];
+}
+
+export interface AccountTraceRequest {
+  chain: AccountChain;
+  hash: string;
+  /** The recipient whose funds are followed (forward) or traced back (backward). */
+  to: string;
+  /** Token contract; null or empty for the native coin. */
+  token?: string | null;
+  direction: Direction;
+  max_hops?: number | null;
+  /** Most addresses whose history is read. */
+  max_addresses?: number | null;
+  /** Most movements read of one address's history. */
+  max_history?: number | null;
+  /** Minimum branch in base units of the seed asset. */
+  min_units?: Units | null;
+  rule?: AllocationRule | null;
+  check_addresses?: boolean | null;
+  /** Continue an earlier trace: follow only this much (base units). */
+  share_units?: Units | null;
+  mixed_in?: string | null;
+  continued_from?: string | null;
+}
+
+export interface AccountTraceConfig {
+  direction: Direction;
+  max_hops: number;
+  max_addresses: number;
+  max_history: number;
+  min_amount: Units | null;
+  rule: AllocationRule;
+  check_addresses: boolean;
+  stop_confidence: Confidence;
+  seed_share: Units | null;
+  mixed_in: string | null;
+  continued_from: string | null;
+}
+
+export interface AccountLead {
+  kind: LeadKind;
+  title: string;
+  category: EntityCategory | null;
+  address: Address | null;
+  /** The traced address next to this lead on the path. */
+  via: Address | null;
+  /** The transfer's transaction that reached the lead (on its first route). */
+  tx_hash: string | null;
+  asset: Asset;
+  /** Traced amount in base units of `asset`. */
+  amount: Units;
+  /** How much of the seed amount this lead stands for (seed-asset units); equal to
+   * `amount` unless the funds were swapped on the way. */
+  seed_equivalent: Units;
+  first_time: number | null;
+  hops: number;
+  confidence: Confidence;
+  claim: Claim;
+  path: string[];
+  /** Transaction where the traced funds were first mixed with other funds (or swapped):
+   * from there on amounts are allocations under the trace's rule. */
+  mixed_in: string | null;
+}
+
+export type AccountFlowRole = { role: "payment" } | { role: "swap" } | { role: "source" };
+
+export interface AccountFlow {
+  tx_hash: string;
+  hop: number;
+  time: number | null;
+  from: Address;
+  to: Address;
+  asset: Asset;
+  /** Traced part of the transfer (base units of `asset`). */
+  amount: Units;
+  /** The whole transfer as on chain. */
+  transfer_amount: Units;
+  seed_equivalent: Units;
+  role: AccountFlowRole;
+  note: string | null;
+  mixed_in: string | null;
+}
+
+export interface AccountTraceStats {
+  /** Address histories read. */
+  histories: number;
+  /** History pages and transactions fetched. */
+  requests: number;
+  addresses_checked: number;
+  /** Traced value paid as transaction fees (seed-asset units). */
+  fees: Units;
+  /** Traced value in branches below the minimum (seed-asset units). */
+  below_threshold: Units;
+  /** Credits the outflows needed that the histories did not show (counted as untraced). */
+  shortfalls: number;
+  /** Replay corrections that could not be taken back (seed-asset units). */
+  over_allocated: Units;
+  budget_exhausted: boolean;
+  swaps: number;
+}
+
+export interface AccountSmallBranch {
+  tx_hash: string;
+  to: Address;
+  asset: Asset;
+  amount: Units;
+  hop: number;
+}
+
+export interface AccountTraceReport {
+  chain: AccountChain;
+  direction: Direction;
+  /** "txhash → address (asset)". */
+  seed: string;
+  seed_asset: Asset;
+  seed_amount: Units;
+  min_amount: Units;
+  config: AccountTraceConfig;
+  /** The rule's short name: "pro-rata", "fifo", "lifo", "libr", "poison". */
+  allocation: string;
+  /** Largest first (by seed equivalent). */
+  leads: AccountLead[];
+  flows: AccountFlow[];
+  labels_seen: LabelSeen[];
+  stats: AccountTraceStats;
+  small_branches?: AccountSmallBranch[];
+}
+
+export interface AccountNodeLead {
+  index: number;
+  kind: LeadKind;
+  title: string;
+  confidence: Confidence;
+  seed_equivalent: Units;
+  others: number[];
+}
+
+export interface AccountGraphNode {
+  id: string;
+  address: string;
+  label: string;
+  seed: boolean;
+  hop: number;
+  entity: string | null;
+  category: EntityCategory | null;
+  confidence: Confidence | null;
+  lead: AccountNodeLead | null;
+  /** Traced value in and out, as seed-asset equivalents. */
+  equiv_in: Units;
+  equiv_out: Units;
+}
+
+export interface AccountGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  tx_hash: string;
+  hop: number;
+  time: number | null;
+  asset: Asset;
+  amount: Units;
+  seed_equivalent: Units;
+  role: AccountFlowRole;
+  note: string | null;
+  mixed_in: string | null;
+}
+
+export interface AccountGraphView {
+  nodes: AccountGraphNode[];
+  edges: AccountGraphEdge[];
+}
+
+export interface AccountTraceView {
+  report: AccountTraceReport;
+  graph: AccountGraphView;
+  generated_at?: number;
+}
+
+export interface AccountAddressRequest {
+  chain: AccountChain;
+  address: string;
+  /** Continue from an earlier page (`next` of the previous view). */
+  cursor?: string | null;
+}
+
+export interface AccountSummaryView {
+  is_contract: boolean;
+  /** Name in the verified source code: a fact about the code, not who runs it. */
+  contract_name: string | null;
+  tx_count: number;
+  token_transfer_count: number;
+  /** Native balance in base units. */
+  balance: Units;
+  first_seen: number | null;
+  last_seen: number | null;
+}
+
+/** One movement of the address, as its activity list shows it. */
+export interface AddressTransferView {
+  tx_hash: string;
+  block_height: number;
+  time: number;
+  /** For this address. */
+  direction: "in" | "out";
+  counterparty: string;
+  counterparty_label: LabelView | null;
+  kind: TransferKind;
+  asset: AssetView;
+  amount: Units;
+}
+
+export interface AccountAddressView {
+  chain: AccountChain;
+  address: string;
+  native: AssetView;
+  summary: AccountSummaryView;
+  labels: LabelView[];
+  /** Most recent movements of every asset, newest first. */
+  transfers: AddressTransferView[];
+  /** Cursor for older movements; null when there are no more. */
+  next: string | null;
 }
