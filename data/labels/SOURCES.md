@@ -128,6 +128,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `curve` | 4 | 0 | dex | 2026-02-26 | https://docs.curve.finance/references/deployed-contracts/ | CurveDocs/curve-docs (no licence file) |
 | `balancer` | 2 | 0 | dex | 2026-09-04 | https://docs.balancer.fi/concepts/governance/voting.html | balancer/docs-v3 (MIT (package.json)) |
 | `cow-protocol` | 2 | 0 | dex | 2026-11-26 | https://docs.cow.fi/cow-protocol/reference/contracts/core | cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi) |
+| `velora` | 5 | 0 | dex | 2026-10-22 | https://velora.xyz/docs/resources/chains-and-contracts | VeloraDEX/docs (MIT) |
 
 ### Official sources considered and not used
 
