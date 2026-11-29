@@ -1,0 +1,33 @@
+[case]
+id = "exchange10-2019-eth-usdt"
+title = "Exchange 10 hack (September 2019): stolen USDT through Defendant Properties 170 and 171 (Ethereum)"
+document = "Verified complaint for forfeiture in rem, United States v. 280 Virtual Currency Accounts, No. 1:20-cv-02396 (D.D.C.), filed 08/27/20, ¶¶ 50, 59 and Attachment A: https://www.justice.gov/opa/press-release/file/1310421/dl"
+quote = """¶59: "The stolen 194,591.33 USDT from Exchange 10's Trezor wallet … and the stolen 33.12 ETH … \
+were both sent to the same address starting with 0x8bB ("Defendant Property 170"). Then the stolen \
+USDT and ETH was sent to an address starting with 0x742 ("Defendant Property 171")." Attachment A: \
+"170 0x8bB65FB263585D04a139D4213CC6A96637FD1Fc5", "171 0x742B115424Ccda93d9228cA9aa56ec2442b94CA9"."""
+status = """Verified against the complaint and the chain (2026-11-28): full addresses in Attachment A; \
+the seed is the 194,591.33 USDT transfer from Exchange 10's wallet to DP170 (25 Sept 2019); DP170 \
+held nothing else, so the USDT reaches DP171 unmixed (194,491.33 of it; 100 went elsewhere)."""
+recording = "exchange10-2019-eth-usdt.json"
+
+[trace]
+chain = "ethereum"
+direction = "forward"
+tx = "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b"
+to = "0x8bb65fb263585d04a139d4213cc6a96637fd1fc5"
+token = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+max_hops = 3
+max_addresses = 20
+# 1 USDT: the thieves sent a 10 USDT test payment to DP171 first.
+min_units = "1000000"
+
+[[expect]]
+address = "0x8bb65fb263585d04a139d4213cc6a96637fd1fc5"
+min_units = "194591330000"
+why = "¶59: the stolen 194,591.33 USDT went to Defendant Property 170 (the seed)"
+
+[[expect]]
+address = "0x742b115424ccda93d9228ca9aa56ec2442b94ca9"
+min_units = "194491330000"
+why = "¶59: then the stolen USDT was sent to Defendant Property 171"

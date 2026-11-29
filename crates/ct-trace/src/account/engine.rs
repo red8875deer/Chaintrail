@@ -57,6 +57,13 @@ struct Colour {
     mixed_at: Option<String>,
 }
 
+/// Whether two sightings are the same transfer. A transaction lookup and an address history
+/// can disagree on `tx_index` (token transfer lists do not say where a transaction sits in its
+/// block), so a transfer is known by its transaction, block and index within it.
+fn same_transfer(a: &ChainPosition, a_hash: &str, b: &ChainPosition, b_hash: &str) -> bool {
+    a_hash == b_hash && a.block_height == b.block_height && a.index == b.index
+}
+
 #[derive(Debug, Clone)]
 enum HKind {
     In(Address),
@@ -261,7 +268,7 @@ impl<'a> AccountTracer<'a> {
         match st
             .colours
             .iter_mut()
-            .find(|x| x.pos == c.pos && x.tx_hash == c.tx_hash)
+            .find(|x| same_transfer(&x.pos, &x.tx_hash, &c.pos, &c.tx_hash))
         {
             Some(x) => {
                 x.amount += c.amount;
@@ -868,7 +875,7 @@ impl<'a> AccountTracer<'a> {
                 HKind::In(_) => {
                     let mut left = e.amount;
                     for (ci, c) in colours.iter().enumerate() {
-                        if !placed[ci] && c.pos == e.pos && c.tx_hash == e.tx_hash {
+                        if !placed[ci] && same_transfer(&c.pos, &c.tx_hash, &e.pos, &e.tx_hash) {
                             let a = c.amount.min(left);
                             if a < c.amount {
                                 self.stats.over_allocated +=
@@ -1283,10 +1290,10 @@ impl<'a> AccountTracer<'a> {
                 .expect("known")
                 .emitted
                 .insert(target.pos, (target.amount, target.equiv));
-            let Some(ei) = history
-                .iter()
-                .position(|e| e.pos == target.pos && matches!(e.kind, HKind::Out(_)))
-            else {
+            let Some(ei) = history.iter().position(|e| {
+                matches!(e.kind, HKind::Out(_))
+                    && same_transfer(&e.pos, &e.tx_hash, &target.pos, &target.tx_hash)
+            }) else {
                 self.unexplained(
                     key,
                     &asset,

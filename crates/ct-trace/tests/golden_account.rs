@@ -84,9 +84,10 @@ async fn golden_account_cases() {
             serde_json::from_str(&std::fs::read_to_string(dir.join(&case.case.recording)).unwrap())
                 .unwrap();
         let t = &case.trace;
+        let seed_to = Address::parse(t.chain, &t.to).unwrap();
         let seed = AccountSeed {
             tx_hash: t.tx.clone(),
-            to: Address::parse(t.chain, &t.to).unwrap(),
+            to: seed_to.clone(),
             token: t
                 .token
                 .as_deref()
@@ -129,18 +130,26 @@ async fn golden_account_cases() {
             }
             let target = Address::parse(t.chain, &e.address).unwrap();
             let forward = report.direction == Direction::Forward;
-            let reached: u128 = report
-                .flows
-                .iter()
-                .filter(|f| {
-                    if forward {
-                        f.to == target
-                    } else {
-                        f.from == target
-                    }
-                })
-                .map(|f| f.seed_equivalent)
-                .sum();
+            // Forward, the seed's recipient holds the whole seed amount (the seed transfer is
+            // not a flow of the report): checks the seed is the documented transfer.
+            let seed_share = if forward && target == seed_to {
+                report.seed_amount
+            } else {
+                0
+            };
+            let reached: u128 = seed_share
+                + report
+                    .flows
+                    .iter()
+                    .filter(|f| {
+                        if forward {
+                            f.to == target
+                        } else {
+                            f.from == target
+                        }
+                    })
+                    .map(|f| f.seed_equivalent)
+                    .sum::<u128>();
             let min: u128 = e.min_units.parse().unwrap();
             if reached < min {
                 failures.push(format!(

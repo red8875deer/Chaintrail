@@ -96,6 +96,8 @@ pub struct MemoryAccount {
     /// Extra activity counts for addresses (busy wallets).
     activity: HashMap<Address, (u64, u64)>,
     failing: HashSet<Address>,
+    /// Histories report `tx_index` 0, as token transfer lists do (transaction lookups keep it).
+    pub histories_without_tx_index: bool,
     /// History page size.
     pub page: usize,
     pub calls: Mutex<HashMap<&'static str, u32>>,
@@ -130,6 +132,12 @@ impl MemoryAccount {
     /// Lookups of this address fail (data source error).
     pub fn with_failing(mut self, address: &Address) -> Self {
         self.failing.insert(address.clone());
+        self
+    }
+
+    /// Histories leave out where each transaction sits in its block (`tx_index` 0).
+    pub fn without_history_tx_index(mut self) -> Self {
+        self.histories_without_tx_index = true;
         self
     }
 
@@ -258,8 +266,18 @@ impl AccountProvider for MemoryAccount {
         };
         for item in items.drain(start..end) {
             match item {
-                Item::T(t) => page.transfers.push(t),
-                Item::F(f) => page.fees.push(f),
+                Item::T(mut t) => {
+                    if self.histories_without_tx_index {
+                        t.tx_index = 0;
+                    }
+                    page.transfers.push(t)
+                }
+                Item::F(mut f) => {
+                    if self.histories_without_tx_index {
+                        f.tx_index = 0;
+                    }
+                    page.fees.push(f)
+                }
             }
         }
         Ok(page)

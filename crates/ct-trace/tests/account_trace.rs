@@ -118,6 +118,47 @@ async fn funds_moved_whole_are_facts_to_where_they_rest() {
     assert_eq!(r.flows.len(), 1);
 }
 
+/// Token transfer lists do not say where a transaction sits in its block: the seed from the
+/// transaction lookup (tx_index 7) is the same transfer as the history's (tx_index 0), not an
+/// extra untraced inflow (it was counted twice once on real Blockscout data).
+#[tokio::test]
+async fn histories_without_tx_positions_still_match_the_seed() {
+    let txs = [
+        atx(
+            1,
+            100,
+            7,
+            &eth(1),
+            0,
+            &[(eth(1), eth(2), tok(), 100_000_000)],
+        ),
+        atx(
+            2,
+            101,
+            3,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_000)],
+        ),
+    ];
+    let p = MemoryAccount::new(txs.clone()).without_history_tx_index();
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].address, Some(eth(3)));
+    assert_eq!(r.leads[0].amount, 100_000_000);
+    assert_eq!(r.leads[0].claim, Claim::Fact);
+    // Backward from the second transfer: the 100 came from 1, all of it.
+    let p = MemoryAccount::new(txs).without_history_tx_index();
+    let r = run(&p, seed_to(3, 2), back()).await;
+    let from_1: u128 = r
+        .flows
+        .iter()
+        .filter(|f| f.from == eth(1))
+        .map(|f| f.seed_equivalent)
+        .sum();
+    assert_eq!(from_1, 100_000_000, "{:#?}", r.flows);
+}
+
 /// Address 2 already holds 100 untraced tokens, receives the 100 traced, then pays 50 to 4
 /// and 150 to 5.
 fn mixed_wallet() -> MemoryAccount {
