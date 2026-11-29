@@ -3,6 +3,8 @@
 
 Usage:
     python3 -B tools/import_official.py <sources-dir> data/labels [--check-chain] [--only ID,ID]
+        [--eth-rpc URL]   (Ethereum JSON-RPC for the checks; default publicnode, or e.g.
+                           https://eth.blockscout.com/api/eth-rpc)
 
 <sources-dir> holds shallow clones of the official repositories in REPOS, one folder per
 repository named owner_repo. The tool prints the clone commands for any that are missing:
@@ -36,6 +38,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,6 +77,14 @@ REPOS = {
     "wormhole-foundation/wormhole-sdk-ts": ("Apache-2.0", ["core/base/src/constants/contracts"]),
     "bttcprotocol/bttc-docs": ("no licence file", ["docs/smartcontract/genesis-contracts.md"]),
     "tornadocash/tornado-cli": ("ISC (package.json)", ["config.js"]),
+    "hop-protocol/hop": ("MIT", ["packages/sdk/src/addresses/mainnet.ts"]),
+    "synapsecns/synapse-contracts": ("ISC (package.json)", [
+        "deployments/mainnet/.chainId", "deployments/mainnet/SynapseBridge.json",
+        "deployments/mainnet/L1BridgeZap.json", "deployments/mainnet/SynapseRouter.json",
+        "deployments/mainnet/SynapseCCTP.json", "deployments/mainnet/FastBridge.json",
+        "deployments/mainnet/FastBridgeRouterV2.json"]),
+    "axieinfinity/ronin-bridge-contracts": ("MIT (package.json)", [
+        "deployments/ethereum/.chainId", "deployments/ethereum/MainchainGatewayV3Proxy.json"]),
 }
 
 ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -450,6 +461,55 @@ def ex_bttc(src):
     return expect(out, ["(TRON Mainnet)", "(ETH Mainnet)"])
 
 
+def ex_hop(src):
+    r = src("hop-protocol/hop")
+    p = "packages/sdk/src/addresses/mainnet.ts"
+    bridges = section(r.read(p), r"^  bridges: \{", r"^  [a-zA-Z]+: \{")
+    out, seen = [], set()
+    # Per token (4-space key), its Ethereum section's L1 bridge and CCTP L1 bridge.
+    for token, body in re.findall(r"^    ['\"]?([\w.]+)['\"]?: \{(.*?)(?=^    ['\"]?[\w.]+['\"]?: \{|\Z)", bridges, re.M | re.S):
+        m = re.search(r"^      ethereum: \{([^}]*)\}", body, re.M | re.S)
+        if not m:
+            continue
+        for key, kind in (("l1Bridge", "L1 bridge"), ("cctpL1Bridge", "CCTP L1 bridge")):
+            a = re.search(rf"\b{key}: '(0x\w{{40}})'", m.group(1))
+            if a and a.group(1).lower() not in seen:
+                seen.add(a.group(1).lower())
+                out.append(eth("Hop Protocol (bridge)", f"Hop {token} {kind}", a.group(1), r, p))
+    return expect(out, ["Hop USDC CCTP L1 bridge", "Hop USDC.e L1 bridge", "Hop USDT L1 bridge",
+                        "Hop ETH L1 bridge", "Hop DAI L1 bridge"])
+
+
+def deployment(r, path, chain_id):
+    """A hardhat-deploy record's address, checked to be from the expected chain."""
+    folder = os.path.dirname(path)
+    have = r.read(folder + "/.chainId").strip()
+    if have != chain_id:
+        sys.exit(f"{r.name}/{folder} is chain {have}, not {chain_id}")
+    return r.json(path)["address"]
+
+
+def ex_synapse(src):
+    r = src("synapsecns/synapse-contracts")
+    out = []
+    for name, note in (("SynapseBridge", "Synapse Bridge (deposits and withdrawals)"),
+                       ("L1BridgeZap", "Synapse L1 bridge zap"),
+                       ("SynapseRouter", "Synapse router"),
+                       ("SynapseCCTP", "Synapse CCTP (USDC) bridge"),
+                       ("FastBridge", "Synapse RFQ fast bridge"),
+                       ("FastBridgeRouterV2", "Synapse RFQ fast bridge router")):
+        p = f"deployments/mainnet/{name}.json"
+        out.append(eth("Synapse (bridge)", note, deployment(r, p, "1"), r, p))
+    return out
+
+
+def ex_ronin(src):
+    r = src("axieinfinity/ronin-bridge-contracts")
+    p = "deployments/ethereum/MainchainGatewayV3Proxy.json"
+    return [eth("Ronin Bridge", "Ronin bridge gateway on Ethereum (MainchainGatewayV3Proxy), "
+                "where bridged funds are held", deployment(r, p, "1"), r, p)]
+
+
 # ---- mixers -----------------------------------------------------------------------------
 
 def ex_tornado(src):
@@ -552,6 +612,19 @@ PACKS = [
     dict(id="bttc-bridge", title="BitTorrent Chain (BTTC) bridge on Tron and Ethereum",
          publisher="BitTorrent Chain", category="bridge", extract=ex_bttc,
          description="BTTC root-chain bridge contracts (proxies) on Tron mainnet and Ethereum mainnet."),
+    dict(id="hop-bridge", title="Hop Protocol bridges on Ethereum", publisher="Hop Protocol",
+         category="bridge", extract=ex_hop,
+         description="Hop's L1 bridge contract for each token (funds bridged from Ethereum to rollups and "
+         "sidechains are deposited there), from the Hop SDK's mainnet address list."),
+    dict(id="synapse-bridge", title="Synapse bridge contracts on Ethereum", publisher="Synapse Protocol",
+         category="bridge", extract=ex_synapse,
+         description="Synapse Bridge, its zap and router, the CCTP (USDC) bridge and the RFQ fast bridge "
+         "on Ethereum, from Synapse's own deployment records (hardhat-deploy, chain id 1)."),
+    dict(id="ronin-bridge", title="Ronin Bridge on Ethereum", publisher="Sky Mavis (Axie Infinity)",
+         category="bridge", extract=ex_ronin,
+         description="The Ronin bridge's Ethereum gateway, from Sky Mavis's deployment records. The "
+         "bridge was drained in March 2022 (attributed by the FBI to the Lazarus Group); the label says "
+         "the contract is the bridge, not who used it."),
     dict(id="tornado-cash-pools", title="Tornado Cash pools on Ethereum", publisher="Tornado Cash",
          category="mixer",
          extract=ex_tornado, description="Tornado Cash pool contracts and router on Ethereum, from the "
@@ -598,11 +671,21 @@ REJECTED = [
     ("Velora Augustus v5 / v6.1, Portikus", "Velora's own contracts.json marks these as not yet sourced"),
     ("Uniswap Universal Router v1 deploy list (Uniswap/universal-router)",
      "the current routers are already in the Uniswap documentation; older versions not added"),
-    ("Hop, Synapse, Celer cBridge, Orbiter, Ronin bridge", "not yet reviewed"),
+    ("Celer cBridge", "contract addresses only in the GPL-3.0 repository (celer-network/sgn-v2-contracts); "
+     "no permissively licensed official list found (2026-11-29)"),
+    ("Allbridge Core (Ethereum and Tron)", "its official repositories (allbridge-io/allbridge-core-*) have no "
+     "licence; the SDK reads addresses from Allbridge's API at run time"),
+    ("Bridgers (cross-chain swaps, Tron and Ethereum)", "no official address list found; traces name its "
+     "contracts from their verified contract name ('Bridgers') instead"),
+    ("Orbiter Finance", "bridges through maker wallets (not contracts); no official list reviewed yet"),
 ]
 
 
 # ---- chain checks ----------------------------------------------------------------------
+
+class TooLarge(Exception):
+    pass
+
 
 def post(url, body):
     data = json.dumps(body).encode()
@@ -612,22 +695,42 @@ def post(url, body):
                 "Content-Type": "application/json", "User-Agent": "chaintrail-label-import"})
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 413:  # the batch (or its answer) is too large for this endpoint
+                raise TooLarge() from e
+            err = e
+            time.sleep((5 if e.code == 429 else 1) + 2 * attempt)
         except Exception as e:  # network hiccups and rate limits: back off and retry
             err = e
             time.sleep(1 + 2 * attempt)
     sys.exit(f"{url}: {err}")
 
 
-def check_chain(entries):
+def codes(url, addresses):
+    """eth_getCode of each address, in batches halved while the endpoint finds them too large."""
+    if not addresses:
+        return []
+    time.sleep(0.5)
+    try:
+        res = post(url, [{"jsonrpc": "2.0", "id": j, "method": "eth_getCode", "params": [a, "latest"]}
+                         for j, a in enumerate(addresses)])
+    except TooLarge:
+        if len(addresses) == 1:
+            sys.exit(f"{url}: the code of {addresses[0]} is too large to read")
+        h = len(addresses) // 2
+        return codes(url, addresses[:h]) + codes(url, addresses[h:])
+    by_id = {x["id"]: x.get("result") for x in res}
+    return [by_id.get(j) for j in range(len(addresses))]
+
+
+def check_chain(entries, eth_rpc=ETH_RPC):
     problems = []
     evm = [e for e in entries if e.chain == "ethereum"]
     for i in range(0, len(evm), 40):
         chunk = evm[i:i + 40]
-        res = post(ETH_RPC, [{"jsonrpc": "2.0", "id": j, "method": "eth_getCode",
-                              "params": [e.address, "latest"]} for j, e in enumerate(chunk)])
-        code = {x["id"]: x.get("result") for x in res}
+        code = codes(eth_rpc, [e.address for e in chunk])
         for j, e in enumerate(chunk):
-            if not code.get(j) or code[j] == "0x":
+            if not code[j] or code[j] == "0x":
                 problems.append(f"{e.address} ({e.entity}: {e.note}) has no contract code on Ethereum")
     for e in (e for e in entries if e.chain == "tron"):
         c = post(TRONGRID + "/wallet/getcontract", {"value": e.address, "visible": True})
@@ -637,7 +740,7 @@ def check_chain(entries):
     for e in (e for e in entries if e.check):
         kind, contract = e.check
         if kind == "eth_owner":
-            res = post(ETH_RPC, {"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+            res = post(eth_rpc, {"jsonrpc": "2.0", "id": 1, "method": "eth_call",
                                  "params": [{"to": contract, "data": "0x8da5cb5b"}, "latest"]})
             owner = "0x" + res["result"][-40:]
             if owner != e.address:
@@ -721,6 +824,11 @@ def main():
         i = argv.index("--only")
         only = set(argv[i + 1].split(","))
         del argv[i:i + 2]
+    eth_rpc = ETH_RPC
+    if "--eth-rpc" in argv:
+        i = argv.index("--eth-rpc")
+        eth_rpc = argv[i + 1]
+        del argv[i:i + 2]
     check = "--check-chain" in argv
     args = [a for a in argv if not a.startswith("--")]
     if len(args) != 2:
@@ -759,7 +867,7 @@ def main():
         print(f"{spec['id']:<22} eth {counts['ethereum']:>4}  tron {counts['tron']:>3}  as of {as_of}")
 
     if check:
-        problems = check_chain(everything)
+        problems = check_chain(everything, eth_rpc)
         for p in problems:
             print("CHECK FAILED:", p)
         if problems:

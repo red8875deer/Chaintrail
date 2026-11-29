@@ -37,7 +37,9 @@ Dates are not committed; quality is.
 - [x] Golden cases: 3 publicly documented traces replayed offline as regression tests (Colonial Pipeline, Silk Road "Individual X", Bitfinex hack)
 - [x] Golden-case quotes checked against the original court documents (Colonial and Silk Road verified; Bitfinex document names no addresses)
 - [x] Dormancy rule: consolidations of long-dormant coins are not mistaken for service sweeps (found by the Bitfinex golden case)
-- [ ] Bridge deposit addresses (needed with Ethereum support, Phase 4)
+- [ ] Bridge deposit addresses (needed with Ethereum support, Phase 4): bridge **contracts** are labelled
+      (canonical L2 bridges, Wormhole, BTTC, Hop, Synapse, Ronin; Phase 4); Celer, Across, Stargate and
+      Allbridge lack a permissively licensed official list (`tools/import_official.py` REJECTED)
 - [ ] Fresh exchange proof-of-reserves lists directly from the exchanges (current lists date from 2022)
 - [ ] Large packs as optional downloads (BitMEX 336k addresses, sextortion IOCs after licence review)
 
@@ -77,7 +79,7 @@ Dates are not committed; quality is.
 - [x] Blockscout adapter (native, internal, ERC-20 transfers)
 - [x] TronGrid adapter (TRX, TRC-20), Tronscan fallback; account-chain cache (`CachedAccount`)
 - [x] Ethereum and Tron labels from official sources (`tools/import_official.py`): DEX routers
-      and vaults, canonical bridges, Tornado Cash pools, USDT issuer; every address checked on
+      and vaults, canonical bridges, Hop, Synapse and Ronin bridges, Tornado Cash pools, USDT issuer; every address checked on
       its chain; wrong-chain and testnet GraphSense labels removed; OFAC ETH/TRX/USDT mapping
       tested
 - [x] Deposit-address detection
