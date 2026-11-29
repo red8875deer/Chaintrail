@@ -23,6 +23,8 @@ pub struct HttpConfig {
     /// Per-host overrides of `min_interval`.
     pub host_intervals: HashMap<String, Duration>,
     pub timeout: Duration,
+    /// Per-host overrides of `timeout` (a source that computes some answers on demand).
+    pub host_timeouts: HashMap<String, Duration>,
     /// Retries after the first attempt for retryable failures (5xx, network).
     pub max_retries: u32,
     /// Retries after "too many requests" (429): more than for other failures, because free
@@ -38,6 +40,7 @@ impl Default for HttpConfig {
             min_interval: Duration::from_millis(250),
             host_intervals: HashMap::new(),
             timeout: Duration::from_secs(30),
+            host_timeouts: HashMap::new(),
             max_retries: 4,
             max_rate_limit_retries: 6,
             initial_backoff: Duration::from_millis(750),
@@ -150,7 +153,11 @@ impl HttpClient {
         let mut attempt = 0;
         loop {
             self.wait_for_slot(&host).await;
-            let outcome = self.inner.get(url).send().await;
+            let mut request = self.inner.get(url);
+            if let Some(t) = self.config.host_timeouts.get(&host) {
+                request = request.timeout(*t);
+            }
+            let outcome = request.send().await;
             let retry_after = match outcome {
                 Ok(resp) => {
                     let status = resp.status();

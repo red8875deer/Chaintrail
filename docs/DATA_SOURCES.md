@@ -35,6 +35,9 @@ Code: `ct_providers::Blockscout` (`crates/ct-providers/src/blockscout.rs`), fixt
 | Unfetched internal transactions of 2015-2017 blocks (status `"2"`) | `/api?module=account&action=txlistinternal&startblock=…&endblock=…&offset=1` |
 
 Observed:
+- **Slow first answers:** Blockscout computes some lists on demand: the internal transactions
+  of a 2019 transaction it had not traced before took 50 s (an empty list, 2026-11-29). The
+  client waits up to 120 s for eth.blockscout.com (`PUBLIC_HOST_TIMEOUTS`), 30 s elsewhere.
 - **Limits:** REST v2 answered `x-ratelimit-limit: 180` per minute without a key. The
   Etherscan-compatible `/api` allowed only **10 requests per 15 minutes** per server
   (`Too many requests. Increase limits now at https://dev.blockscout.com`, HTTP 429 or 200),
