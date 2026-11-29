@@ -133,6 +133,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `base-bridge` | 4 | 0 | bridge | 2026-11-05 | https://github.com/base/contract-deployments/blob/main/config/mainnet.env | base/contract-deployments (MIT) |
 | `arbitrum-bridge` | 16 | 0 | bridge | 2026-11-25 | https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses | OffchainLabs/arbitrum-docs (no licence file) |
 | `polygon-bridge` | 15 | 0 | bridge | 2026-11-18 | https://static.polygon.technology/network/mainnet/v1/index.json | maticnetwork/static (MIT (package.json)) |
+| `zksync-bridge` | 6 | 0 | bridge | 2026-11-23 | https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses | matter-labs/zksync-docs (MIT or Apache-2.0) |
 
 ### Official sources considered and not used
 
