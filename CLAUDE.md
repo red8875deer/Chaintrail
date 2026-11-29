@@ -21,7 +21,7 @@ next session can continue without re-deriving context.
 ## Layout
 - `crates/ct-core` – domain types, no I/O
 - `crates/ct-providers` – API adapters → `ct-core` types; fixtures in `tests/fixtures`
-- `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`)
+- `crates/ct-store` – SQLite cache wrapping any provider (`CachedBitcoin`, `CachedAccount`)
 - `crates/ct-heuristics` – pure heuristics (CoinJoin, change, shape, services, clusters)
 - `crates/ct-trace` – trace engine + `testing` module (in-memory provider, tx builders)
 - `crates/ct-cli` – `chaintrail` binary
@@ -39,6 +39,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                 # offline
 cargo test --workspace -- --ignored    # live API tests (needs network)
+CT_RECORD_FIXTURES=1 cargo test -p ct-providers <test>   # record a new test's missing API fixtures once
 cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward]
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac

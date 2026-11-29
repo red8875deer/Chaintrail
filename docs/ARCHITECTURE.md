@@ -40,9 +40,9 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | Crate | Status | Responsibility |
 |---|---|---|
 | `ct-core` | done (Bitcoin) | Domain types. No I/O. Everything else depends on it. |
-| `ct-providers` | Bitcoin done | One adapter per data source, behind per-chain traits. Converts API JSON into `ct-core` types. |
+| `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`). Converts API JSON into `ct-core` types. |
 | `ct-cli` | `check`, `btc address`, `btc tx`, `btc trace` | Command-line front end. |
-| `ct-store` | done (Bitcoin) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever. |
+| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever (account chains: once deeper than 64 / 20 blocks). |
 | `ct-heuristics` | Bitcoin done | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
 | `ct-trace` | Bitcoin done |
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |
