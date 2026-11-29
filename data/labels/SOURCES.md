@@ -127,6 +127,7 @@ was checked to be a contract on its chain (`--check-chain`).
 | `0x-protocol` | 3 | 0 | dex | 2026-11-25 | https://github.com/0xProject/protocol/blob/development/packages/contract-addresses/addresses.json | 0xProject/0x-settler (MIT), 0xProject/protocol (Apache-2.0) |
 | `curve` | 4 | 0 | dex | 2026-02-26 | https://docs.curve.finance/references/deployed-contracts/ | CurveDocs/curve-docs (no licence file) |
 | `balancer` | 2 | 0 | dex | 2026-09-04 | https://docs.balancer.fi/concepts/governance/voting.html | balancer/docs-v3 (MIT (package.json)) |
+| `cow-protocol` | 2 | 0 | dex | 2026-11-26 | https://docs.cow.fi/cow-protocol/reference/contracts/core | cowprotocol/docs (LGPL-3.0; the source of docs.cow.fi) |
 
 ### Official sources considered and not used
 
