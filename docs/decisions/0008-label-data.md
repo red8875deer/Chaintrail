@@ -43,7 +43,6 @@ and must never present a label as more certain than its source.
 - **Chain check before import:** every address of an official contract list must have code on
   its chain; GraphSense entries without activity on the chain they are labelled for (another
   EVM chain, a testnet) are skipped, with the reason in `SOURCES.md`.
-- **Category gap:** there is no "token issuer" category. The USDT issuer is labelled
-  `exchange` (it issues and redeems for verified customers, so records can be requested), with
-  that explained in the pack. A freeze by an issuer (USDT blacklist) is not an owner and is not
-  imported as a label.
+- **Token issuers** (category `token_issuer`, an endpoint): e.g. the USDT contract owner,
+  where issued tokens start and redeemed tokens end. A freeze by an issuer (USDT blacklist)
+  says nothing about the owner of the frozen address and is not imported as a label.

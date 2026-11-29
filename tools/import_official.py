@@ -560,12 +560,11 @@ PACKS = [
          "2025-03-21; it is not on the SDN list of 2026-11-23. These labels say the contracts are "
          "Tornado Cash pools, not that they are sanctioned."),
     dict(id="tether-usdt-issuer", title="Tether USDT issuer (contract owner) on Ethereum and Tron",
-         publisher="Read from the ledger (USDT contracts)", category="exchange", extract=ex_tether,
+         publisher="Read from the ledger (USDT contracts)", category="token_issuer", extract=ex_tether,
          licence="Ledger data (public): owner() of the USDT token contracts", as_of="2026-11-28",
          description="The owner of each USDT contract, which receives newly issued USDT and from which "
-         "redeemed USDT is burnt. ChainTrail has no 'token issuer' category; 'exchange' is the closest "
-         "(Tether issues and redeems USDT for verified customers, so records can be requested). The "
-         "wallets often called 'Tether Treasury' are not listed: that name comes from explorer tags."),
+         "redeemed USDT is burnt, so Tether can be asked for records of who redeemed. The wallets "
+         "often called 'Tether Treasury' are not listed: that name comes from explorer tags."),
 ]
 
 # Official sources that were considered and not used.

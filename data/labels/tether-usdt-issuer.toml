@@ -6,8 +6,8 @@ source = "https://eth.blockscout.com/address/0xdac17f958d2ee523a2206206994597c13
 publisher = "Read from the ledger (USDT contracts)"
 licence = "Ledger data (public): owner() of the USDT token contracts"
 as_of = "2026-11-28"
-description = "The owner of each USDT contract, which receives newly issued USDT and from which redeemed USDT is burnt. ChainTrail has no 'token issuer' category; 'exchange' is the closest (Tether issues and redeems USDT for verified customers, so records can be requested). The wallets often called 'Tether Treasury' are not listed: that name comes from explorer tags."
-category = "exchange"
+description = "The owner of each USDT contract, which receives newly issued USDT and from which redeemed USDT is burnt, so Tether can be asked for records of who redeemed. The wallets often called 'Tether Treasury' are not listed: that name comes from explorer tags."
+category = "token_issuer"
 confidence = "high"
 
 [[group]]
