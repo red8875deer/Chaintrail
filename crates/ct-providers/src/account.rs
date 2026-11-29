@@ -135,24 +135,18 @@ impl FallbackAccount {
         self
     }
 
-    /// `preferred` filtered to the providers not cooling down; if all are, all of them.
+    /// `preferred` with the providers cooling down moved to the end: they are tried last, not
+    /// skipped, because the others may not offer the call at all (Tronscan has no history; a
+    /// rate-limited TronGrid is then still the only source that can answer).
     fn order(&self, preferred: &[usize]) -> Vec<usize> {
         let now = std::time::Instant::now();
-        let ready: Vec<usize> = preferred
-            .iter()
-            .copied()
-            .filter(|&i| {
-                self.cooldown[i]
-                    .lock()
-                    .map(|c| c.is_none_or(|t| t <= now))
-                    .unwrap_or(true)
-            })
-            .collect();
-        if ready.is_empty() {
-            preferred.to_vec()
-        } else {
-            ready
-        }
+        let (ready, cooling): (Vec<usize>, Vec<usize>) = preferred.iter().partition(|&&i| {
+            self.cooldown[i]
+                .lock()
+                .map(|c| c.is_none_or(|t| t <= now))
+                .unwrap_or(true)
+        });
+        ready.into_iter().chain(cooling).collect()
     }
 
     fn failed(&self, i: usize, e: &ProviderError) {
@@ -182,7 +176,14 @@ macro_rules! try_each_account {
                         tracing::warn!(provider = $p.name(), error = %e, "falling back");
                     }
                     $self.failed(i, &e);
-                    last_err = Some(e);
+                    // "Not offered here" says less than a real failure of another source.
+                    let keep = matches!(e, ProviderError::Unsupported(_))
+                        && last_err
+                            .as_ref()
+                            .is_some_and(|p| !matches!(p, ProviderError::Unsupported(_)));
+                    if !keep {
+                        last_err = Some(e);
+                    }
                 }
                 Err(e) => return Err(e),
             }
@@ -422,6 +423,61 @@ mod tests {
         f.tip_height().await.unwrap();
         // Asked again: "not supported" says nothing about the source's health.
         assert_eq!((calls(&a), calls(&b)), (2, 2));
+    }
+
+    /// Fails its first `tip_height`, then answers 7.
+    struct Flaky(AtomicUsize);
+
+    #[async_trait]
+    impl AccountProvider for Flaky {
+        fn name(&self) -> &str {
+            "flaky"
+        }
+        fn chain(&self) -> Chain {
+            Chain::Tron
+        }
+        async fn tip_height(&self) -> Result<u64> {
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(unavailable()),
+                _ => Ok(7),
+            }
+        }
+        async fn account(&self, _: &Address) -> Result<AccountSummary> {
+            Err(not_found())
+        }
+        async fn history(
+            &self,
+            _: &Address,
+            _: Option<&Address>,
+            _: Option<&str>,
+        ) -> Result<HistoryPage> {
+            Ok(HistoryPage::default())
+        }
+        async fn tx(&self, _: &str) -> Result<AccountTx> {
+            Err(not_found())
+        }
+        async fn recent(&self, _: &Address, _: Option<&str>) -> Result<HistoryPage> {
+            Ok(HistoryPage::default())
+        }
+    }
+
+    /// TronGrid rate-limited once must still answer history: Tronscan has none. (A trace once
+    /// lost every branch to "not supported by Tronscan" after one TronGrid failure.)
+    #[tokio::test]
+    async fn a_cooling_source_is_tried_when_the_others_do_not_offer_the_call() {
+        let only = fake("tronscan", Err(unsupported));
+        let f = FallbackAccount::new(vec![
+            Box::new(Flaky(AtomicUsize::new(0))),
+            Box::new(Shared(only.clone())),
+        ]);
+        // The real failure is reported, not the other source's "not supported".
+        assert!(matches!(
+            f.tip_height().await,
+            Err(ProviderError::Unavailable { .. })
+        ));
+        // Cooling down, but the only source that can answer: tried after the other.
+        assert_eq!(f.tip_height().await.unwrap(), 7);
+        assert_eq!(calls(&only), 2);
     }
 
     #[tokio::test]

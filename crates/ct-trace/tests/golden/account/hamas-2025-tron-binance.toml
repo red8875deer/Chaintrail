@@ -1,0 +1,35 @@
+[case]
+id = "hamas-2025-tron-binance"
+title = "al-Qassam Brigades donations (April 2025): operational wallet → Target Property 36 → two Binance deposit accounts (Tron USDT)"
+document = "Affidavit in support of seizure warrants, Case 25-sz-34 (D.D.C.), USAO Ref. 2025R00808, ¶¶ 75–77: https://www.justice.gov/opa/media/1459796/dl"
+quote = """¶75: "Target Property 35 sent $83,700 of the funds it consolidated to Target Property 36 \
+(approximately $43,700 in USDT) … Target Property 36 received all its funds from Target Property 35" \
+¶76: "Target Property 36 transferred 43,610 USDT out within 20 minutes to two Binance Accounts: \
+approximately $23,600 in USDT went to TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS (Binance User 419517072 or \
+Target Property 37), and approximately $20,000 in USDT went to Binance User 128863638.\""""
+status = """Verified against the affidavit and the chain (2026-11-28). TP35 = TAZEkqkj…, TP36 = \
+TL192dbA… and TKmyTR… are the affidavit's own addresses; TBqMnL… is matched to "Binance User \
+128863638" by amount (20,005.46 USDT) and time (2 minutes after TP36 received the funds). Dust from \
+look-alike addresses reached TP36 between its two payments, so amounts after it are pro-rata \
+allocations a few cents below the transfers."""
+recording = "hamas-2025-tron-binance.json"
+
+[trace]
+chain = "tron"
+direction = "forward"
+# TP35 → TP36, 43,700.504154 USDT, 14 April 2025 20:46:33 UTC.
+tx = "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23"
+to = "TL192dbA29m2pyaug7m7gHCurzGbzFnLEx"
+token = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+max_hops = 3
+max_addresses = 20
+
+[[expect]]
+address = "TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS"
+min_units = "23600000000"
+why = "¶76: about 23,600 USDT to Binance User 419517072 (Target Property 37)"
+
+[[expect]]
+address = "TBqMnLpeUFNMtHvxRXfWnmejTUHGVjtQia"
+min_units = "20000000000"
+why = "¶76: about 20,000 USDT to Binance User 128863638 (matched on chain by amount and time)"

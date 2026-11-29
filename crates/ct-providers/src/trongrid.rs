@@ -45,6 +45,9 @@ use crate::error::{ProviderError, Result};
 use crate::http::{HttpClient, Transport, get_json};
 use crate::window::{self, Dir, Reach};
 
+/// Block-height lookups (`gettransactioninfobyid`) for TRC-20 rows run this many at a time.
+const HEIGHT_LOOKUPS_IN_FLIGHT: usize = 4;
+
 /// Rows asked per list request (TronGrid's maximum).
 pub const LIST_LIMIT: usize = 200;
 /// Most movements on one history page (whole blocks are kept together).
@@ -270,19 +273,28 @@ impl TronGrid {
         for t in &txs {
             known.insert(t.block_timestamp, t.block_number);
         }
-        for (ts, txid) in missing {
-            if known.contains_key(&ts) {
-                continue;
-            }
-            let info = self.info(txid).await?;
-            match info.block_number {
-                Some(n) => {
-                    known.insert(ts, n);
-                }
-                None => return Err(self.bad(format!("{txid}: no block number"))),
-            }
-        }
+        // One lookup per remaining block, a few at a time: each takes a round trip, and the
+        // client's per-host spacing keeps the rate within TronGrid's limit.
+        use futures_util::stream::{self, StreamExt, TryStreamExt};
+        let lookups: Vec<_> = missing
+            .into_iter()
+            .filter(|(ts, _)| !known.contains_key(ts))
+            .map(|(ts, txid)| self.height_of(ts, txid.to_string()))
+            .collect();
+        let found: Vec<(u64, u64)> = stream::iter(lookups)
+            .buffer_unordered(HEIGHT_LOOKUPS_IN_FLIGHT)
+            .try_collect()
+            .await?;
+        known.extend(found);
         Ok(known)
+    }
+
+    /// `(timestamp, height)` of the block holding `txid`.
+    async fn height_of(&self, ts: u64, txid: String) -> Result<(u64, u64)> {
+        match self.info(&txid).await?.block_number {
+            Some(n) => Ok((ts, n)),
+            None => Err(self.bad(format!("{txid}: no block number"))),
+        }
     }
 
     async fn info(&self, txid: &str) -> Result<TxInfo> {

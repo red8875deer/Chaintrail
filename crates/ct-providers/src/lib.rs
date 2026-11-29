@@ -30,7 +30,10 @@ pub use tronscan::Tronscan;
 /// api.trongrid.io and apilist.tronscanapi.com publish no keyless limit.
 pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     ("eth.blockscout.com", std::time::Duration::from_millis(400)),
-    ("api.trongrid.io", std::time::Duration::from_millis(500)),
+    // About 3 requests a second. Bursts of 10 a second drew occasional 429s, and a long
+    // trace at 5 a second was refused for minutes (2026-11-29); the client also slows a
+    // host down by itself when it refuses (see `http`).
+    ("api.trongrid.io", std::time::Duration::from_millis(300)),
     (
         "apilist.tronscanapi.com",
         std::time::Duration::from_millis(1000),
