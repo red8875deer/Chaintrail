@@ -1415,3 +1415,199 @@ async fn backward_from_a_swap_output_goes_through_the_swap() {
     let l = r.leads.iter().find(|l| l.address == Some(eth(40))).unwrap();
     assert_eq!(l.amount, 2 * ETH);
 }
+
+/// Address poisoning: a look-alike address sends 2 (0.000002 tokens) of dust between the
+/// traced funds' arrival and the payment of everything to 3. Every rule's amount is then an
+/// allocation, but at least 100 of the payment is traced funds whatever the rule: the lead
+/// says so (`certain`), and funds at rest are a fact again.
+#[tokio::test]
+async fn dust_does_not_make_amounts_allocations() {
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(8, 100, 1, &eth(8), 0, &[(eth(8), eth(2), tok(), 2)]),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_002)],
+        ),
+    ]);
+    let r = run(&p, seed_to(2, 1), fwd()).await;
+    let l = r.leads.iter().find(|l| l.address == Some(eth(3))).unwrap();
+    assert_eq!(l.amount, 100_000_000);
+    assert_eq!(l.certain, 100_000_000);
+    assert!(
+        l.mixed_in.is_some(),
+        "where the dust came in is still recorded"
+    );
+    assert_eq!(l.claim, Claim::Fact, "{l:#?}");
+    assert_eq!(l.confidence, Confidence::Certain);
+    let f = r.flows.iter().find(|f| f.to == eth(3)).unwrap();
+    assert_eq!(f.certain, 100_000_000);
+    // At an exchange the identification keeps its claim; the amount is certain.
+    let labels = MemoryLabels::new([label(3, "Example Exchange", EntityCategory::Exchange)]);
+    let r = run_with(&p, &labels, seed_to(2, 1), fwd()).await;
+    assert_eq!(r.leads[0].certain, r.leads[0].amount);
+    assert!(matches!(r.leads[0].claim, Claim::Attribution { .. }));
+    // Backward from 3: of the 100.000002 paid, at least 100 came from the victim's payment.
+    let p = MemoryAccount::new([
+        atx(
+            50,
+            90,
+            0,
+            &eth(50),
+            0,
+            &[(eth(50), eth(1), tok(), 100_000_000)],
+        ),
+        victim_pays(),
+        atx(8, 100, 1, &eth(8), 0, &[(eth(8), eth(2), tok(), 2)]),
+        atx(
+            2,
+            101,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_002)],
+        ),
+    ]);
+    let r = run(&p, seed_to(3, 2), back()).await;
+    let f = r.flows.iter().find(|f| f.from == eth(1)).unwrap();
+    assert_eq!(f.certain, 100_000_000, "{:#?}", r.flows);
+}
+
+#[tokio::test]
+async fn real_mixing_keeps_only_what_is_certain() {
+    // 2 held 100 others before the 100 traced: 50 to 4 may be all others; of 150 to 5,
+    // 50 must be traced.
+    let p = mixed_wallet();
+    for rule in [
+        AllocationRule::ProRata,
+        AllocationRule::Fifo,
+        AllocationRule::Lifo,
+        AllocationRule::Libr,
+        AllocationRule::Poison,
+    ] {
+        let r = run(&p, seed_to(2, 1), AccountTraceConfig { rule, ..fwd() }).await;
+        let certain = |n| -> u128 {
+            r.leads
+                .iter()
+                .filter(|l| l.address == Some(eth(n)))
+                .map(|l| l.certain)
+                .sum()
+        };
+        assert_eq!((certain(4), certain(5)), (0, 50_000_000), "{rule:?}");
+        assert!(r.leads.iter().all(|l| l.certain <= l.amount));
+    }
+}
+
+/// The lower bound does not depend on the rule: what one rule's trace calls certain on a
+/// transfer, every rule's trace carries on that transfer (forward and backward, no limits).
+#[tokio::test]
+async fn certain_amounts_hold_under_every_rule() {
+    let mut rng = Rng(0x0DDB_1A5E_5BAD_5EED);
+    let rules = [
+        AllocationRule::ProRata,
+        AllocationRule::Fifo,
+        AllocationRule::Lifo,
+        AllocationRule::Libr,
+        AllocationRule::Poison,
+    ];
+    for _round in 0..300u32 {
+        let mut balances = [0u128; 9];
+        let mut txs = Vec::new();
+        let mut n = 1u32;
+        for a in 1..=8u16 {
+            // Some addresses start with only dust.
+            let v = if rng.below(3) == 0 {
+                1 + rng.below(5) as u128
+            } else {
+                1_000 + rng.below(1_000_000) as u128
+            };
+            balances[a as usize] = v;
+            txs.push(atx(
+                n,
+                10 + a as u64,
+                0,
+                &eth(100 + a),
+                0,
+                &[(eth(100 + a), eth(a), tok(), v)],
+            ));
+            n += 1;
+        }
+        let mut seed = None;
+        for step in 0..30u64 {
+            let from = 1 + rng.below(8) as u16;
+            let mut to = 1 + rng.below(8) as u16;
+            if to == from {
+                to = to % 8 + 1;
+            }
+            if balances[from as usize] == 0 {
+                continue;
+            }
+            // Often the whole balance (sweeps), else a random part.
+            let amount = if rng.below(2) == 0 {
+                balances[from as usize]
+            } else {
+                1 + rng.below(balances[from as usize] as u64) as u128
+            };
+            balances[from as usize] -= amount;
+            balances[to as usize] += amount;
+            txs.push(atx(
+                n,
+                100 + step,
+                0,
+                &eth(from),
+                0,
+                &[(eth(from), eth(to), tok(), amount)],
+            ));
+            if seed.is_none() && step >= 3 {
+                seed = Some((n, to));
+            }
+            n += 1;
+        }
+        let Some((seed_tx, seed_addr)) = seed else {
+            continue;
+        };
+        let p = MemoryAccount::new(txs);
+        for direction in [Direction::Forward, Direction::Backward] {
+            let mut per_rule = Vec::new();
+            for rule in rules {
+                let config = AccountTraceConfig {
+                    direction,
+                    rule,
+                    max_hops: 100,
+                    max_addresses: 1_000,
+                    ..fwd()
+                };
+                let r = run(&p, seed_to(seed_addr, seed_tx), config).await;
+                let mut m: std::collections::HashMap<(String, String, String), (u128, u128)> =
+                    Default::default();
+                for f in &r.flows {
+                    let e = m
+                        .entry((f.tx_hash.clone(), f.from.to_string(), f.to.to_string()))
+                        .or_default();
+                    e.0 += f.amount;
+                    e.1 += f.certain;
+                    assert!(f.certain <= f.amount, "{rule:?} {f:?}");
+                }
+                per_rule.push((rule, m));
+            }
+            for (ra, a) in &per_rule {
+                for (k, (_, certain)) in a {
+                    if *certain == 0 {
+                        continue;
+                    }
+                    for (rb, b) in &per_rule {
+                        let carried = b.get(k).map_or(0, |v| v.0);
+                        assert!(
+                            carried >= *certain,
+                            "{direction:?}: {ra:?} says {certain} of {k:?} is certain, {rb:?} carries {carried}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

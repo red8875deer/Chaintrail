@@ -9,7 +9,17 @@ import type { StatusView } from "../api/types";
 import { csvCell, formatShare, formatUnits, formatUtc, plainUnits } from "./format";
 import type { AnyTrace } from "./graph";
 import { categoryName, describeClaim, leadKindName } from "./meaning";
-import { type MAsset, type Trace, RULE_HELP, RULE_NAMES, allocationTag, assetKey, isAllocated, toTrace } from "./model";
+import {
+  type MAsset,
+  type Trace,
+  RULE_HELP,
+  RULE_NAMES,
+  allocationTag,
+  assetKey,
+  certainPart,
+  isAllocated,
+  toTrace,
+} from "./model";
 
 /** An exact amount in words: all 8 decimals for BTC (as before), every significant one else. */
 function exact(t: Trace, amount: bigint, a: MAsset = t.seedAsset): string {
@@ -231,8 +241,12 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
   };
   const basisOf = (l: (typeof t.leads)[number]) => {
     if (!account) return l.mixed_in ? `pro-rata share (funds mixed in ${l.mixed_in})` : "on-chain (unmixed)";
-    if (!isAllocated(t, l)) return "on-chain (unmixed)";
-    return `${allocationTag(t)}${l.mixed_in ? ` (funds mixed or swapped in ${l.mixed_in})` : ""}`;
+    if (!isAllocated(t, l))
+      return l.mixed_in
+        ? `on-chain whatever the rule (other funds mixed in ${l.mixed_in} were too little to replace any of it)`
+        : "on-chain (unmixed)";
+    const part = certainPart(l);
+    return `${allocationTag(t)}${l.mixed_in ? ` (funds mixed or swapped in ${l.mixed_in})` : ""}${part !== null ? `; at least ${plainUnits(part, l.asset.decimals)} ${l.asset.symbol} of it whatever the rule` : ""}`;
   };
   const rows: (string | number)[][] = t.leads.map((l) => {
     const c = describeClaim(l.claim);

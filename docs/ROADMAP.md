@@ -95,7 +95,7 @@ Dates are not committed; quality is.
 - [ ] Real swap, Poison and backward account traces as UI fixtures (synthetic fixtures cover them today)
 - [ ] Token balances on the address page (the freeze block re-checks only the native balance)
 - [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
-- [ ] Rule-independent lower bound for amounts after dust or address-poisoning deposits (they make every later amount an allocation today)
+- [x] Rule-independent lower bound for amounts after dust or address-poisoning deposits (`certain` on leads, flows and edges; an amount mixed only with dust is a fact; CLI, UI and CSV say "at least X whatever the rule")
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)

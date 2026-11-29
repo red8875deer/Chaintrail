@@ -27,9 +27,13 @@ max_addresses = 20
 [[expect]]
 address = "TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS"
 min_units = "23600000000"
+# Dust from look-alike addresses made the pro-rata amount an allocation; at least this much
+# is traced funds whatever the rule (TRACING.md §5).
+min_certain_units = "23605965029"
 why = "¶76: about 23,600 USDT to Binance User 419517072 (Target Property 37)"
 
 [[expect]]
 address = "TBqMnLpeUFNMtHvxRXfWnmejTUHGVjtQia"
 min_units = "20000000000"
+min_certain_units = "20005464435"
 why = "¶76: about 20,000 USDT to Binance User 128863638 (matched on chain by amount and time)"

@@ -6,10 +6,11 @@ import ethBackward from "../../fixtures/synthetic-eth_trace_backward.json";
 import tronForward from "../../fixtures/synthetic-tron_trace_forward.json";
 import tronBackward from "../../fixtures/synthetic-tron_trace_backward.json";
 import btcForward from "../../fixtures/btc_trace_forward.json";
+import tronHamas from "../../fixtures/tron_trace_hamas.json";
 import { leadsCsv } from "./export";
 import { buildDisplay, displayPath, leadPath, leadSpine, nodeForLead } from "./graph";
 import { nodeStyleKey } from "./meaning";
-import { assetKey, fromAccount, fromBtc, isAllocated, nodeAmountText, toTrace } from "./model";
+import { assetKey, certainPart, fromAccount, fromBtc, isAllocated, isCertain, nodeAmountText, toTrace } from "./model";
 
 const views: [string, AccountTraceView][] = [
   ["Ethereum forward with a swap", ethForward as unknown as AccountTraceView],
@@ -174,5 +175,35 @@ describe("Bitcoin through the same model", () => {
     expect(t.seedAmount).toBe(BigInt(v.report.seed_amount));
     expect(t.leads.every((l, i) => l.amount === BigInt(v.report.leads[i]!.amount) && l.equiv === l.amount)).toBe(true);
     expect(toTrace(v)).toBe(toTrace(v));
+  });
+});
+
+describe("amounts certain whatever the rule (real Hamas case: dust reached TP36)", () => {
+  const t = fromAccount(tronHamas as unknown as AccountTraceView);
+  const at = (a: string) => t.leads.find((l) => l.address === a)!;
+
+  it("says how much of an allocated amount is certain", () => {
+    // 23,605.965105 USDT pro-rata after dust; at least 23,605.965029 whatever the rule.
+    const tp37 = at("TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS");
+    expect(tp37.mixed_in).not.toBeNull();
+    expect(isAllocated(t, tp37)).toBe(true);
+    expect(certainPart(tp37)).toBe(23_605_965_029n);
+    const csv = leadsCsv(t);
+    expect(csv).toContain("at least 23605.965029 USDT of it whatever the rule");
+  });
+
+  it("treats a fully certain amount as a fact", () => {
+    const other = at("TBqMnLpeUFNMtHvxRXfWnmejTUHGVjtQia");
+    expect(isCertain(other)).toBe(true);
+    expect(isAllocated(t, other)).toBe(false);
+    expect(certainPart(other)).toBeNull();
+    // Even with a recorded mixing point, an amount that is all certain is not an allocation.
+    expect(isAllocated(t, { ...other, mixed_in: "x" })).toBe(false);
+  });
+
+  it("treats an unknown bound (older reports) as before", () => {
+    const tp37 = at("TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS");
+    expect(isAllocated(t, { ...tp37, certain: null })).toBe(true);
+    expect(certainPart({ ...tp37, certain: null })).toBeNull();
   });
 });

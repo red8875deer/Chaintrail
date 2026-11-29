@@ -46,6 +46,15 @@ apilist.tronscanapi.com as fallback. No API key is required.
 - A source that is cooling down after a refusal is tried last instead of skipped, since the
   others may not offer the call at all (Tronscan has no history).
 
+**Amendment (2026-11-29, Phase 4 audit).**
+- Every amount also carries a rule-independent lower bound (`certain`, TRACING.md §5): the
+  part that is traced funds under every rule. Dust from look-alike addresses (address
+  poisoning) made every later amount an allocation; with the bound, an amount mixed only
+  with dust is a fact again, and other amounts say how much of them is certain.
+- Transfers are matched across sources by transaction and counterparty when their indexes
+  differ (TronGrid's TRC-20 lists number an address's own transfers in a transaction, its
+  lookups number event logs, Tronscan uses its own order).
+
 ### Allocation: simulate the address's timeline
 For each address and asset the trace reached, the engine replays the address's history in
 chain order with the traced inflows marked, and splits each outgoing transfer (and each fee)

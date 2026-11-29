@@ -16,7 +16,7 @@ use ct_core::{
 use ct_heuristics::account::{Move, deposit_pattern, service_from_account};
 use ct_providers::{AccountProvider, ProviderError};
 
-use super::allocate::{AllocationRule, Event, allocate, apportion, mul_div};
+use super::allocate::{AllocationRule, Bound, Event, allocate, apportion, lower_bounds, mul_div};
 use super::report::{
     AccountFlow, AccountFlowRole, AccountLead, AccountSeed, AccountSmallBranch, AccountTraceConfig,
     AccountTraceReport, AccountTraceStats, SwapVia,
@@ -68,6 +68,9 @@ struct Colour {
     amount: u128,
     /// Seed-asset equivalent.
     equiv: u128,
+    /// Part of `amount` that is traced funds whatever the allocation rule (the
+    /// rule-independent lower bound, TRACING.md §5).
+    certain: u128,
     hop: u32,
     path: Vec<String>,
     mixed_at: Option<String>,
@@ -150,6 +153,8 @@ struct KeyState {
     /// Traced (amount, equivalent) already sent on per outflow (forward) or already traced
     /// back per target (backward), by position.
     emitted: HashMap<ChainPosition, (u128, u128)>,
+    /// Forward: the lower bound already sent on per outflow, by position.
+    emitted_certain: HashMap<ChainPosition, u128>,
     rest_lead: Option<usize>,
     parked_lead: Option<(usize, u128, u128)>,
     /// Backward: the outflows of this address whose funding is traced back, with the traced
@@ -270,6 +275,12 @@ pub async fn trace_account(
             time,
             amount: share,
             equiv: share,
+            // A continuation of funds already mixed starts as an allocation.
+            certain: if t.config.mixed_in.is_some() {
+                0
+            } else {
+                share
+            },
             hop: 0,
             path: vec![tr.tx_hash.clone()],
             mixed_at: t.config.mixed_in.clone(),
@@ -334,6 +345,7 @@ impl<'a> AccountTracer<'a> {
             Some(x) => {
                 x.amount += c.amount;
                 x.equiv += c.equiv;
+                x.certain += c.certain;
                 if c.hop < x.hop {
                     x.hop = c.hop;
                     x.path = c.path;
@@ -354,6 +366,7 @@ impl<'a> AccountTracer<'a> {
             Some(x) => {
                 x.amount += c.amount;
                 x.equiv += c.equiv;
+                x.certain += c.certain;
                 if c.hop < x.hop {
                     x.hop = c.hop;
                     x.path = c.path;
@@ -568,11 +581,19 @@ impl<'a> AccountTracer<'a> {
             .map(|c| c.equiv)
             .sum::<u128>()
             .saturating_sub(sent.1 + rest.1);
+        // Sure funds that arrived, less everything that may have left or is still held.
+        let certain = items
+            .iter()
+            .map(|c| c.certain)
+            .sum::<u128>()
+            .saturating_sub(sent.0 + rest.0)
+            .min(amount);
         if let Some(term) = st.terminal.clone() {
             // More funds reached a key that already ended: its lead takes them.
             let lead = &mut self.leads[term.lead];
             lead.amount = amount;
             lead.seed_equivalent = equiv;
+            lead.certain = certain;
             self.note_mixing(term.lead, mixed_in);
             return;
         }
@@ -623,6 +644,7 @@ impl<'a> AccountTracer<'a> {
             asset,
             amount,
             seed_equivalent: equiv,
+            certain,
             first_time: items.iter().filter_map(|c| c.time).min(),
             hops: main.hop,
             confidence,
@@ -818,12 +840,14 @@ impl<'a> AccountTracer<'a> {
             .collect();
         let amount: u128 = parked.iter().map(|c| c.amount).sum();
         let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
+        let certain: u128 = parked.iter().map(|c| c.certain).sum();
         match self.keys[key].parked_lead {
             // Always what is parked now: an inflow first reached by a long route and later
             // by a shorter one is followed, and leaves this lead.
             Some((i, _, _)) => {
                 self.leads[i].amount = amount;
                 self.leads[i].seed_equivalent = equiv;
+                self.leads[i].certain = certain;
                 self.keys.get_mut(key).expect("known").parked_lead = Some((i, amount, equiv));
                 self.note_mixing(i, parked.iter().find_map(|c| c.mixed_at.clone()));
             }
@@ -847,6 +871,7 @@ impl<'a> AccountTracer<'a> {
                     asset: self.key_asset(key),
                     amount,
                     seed_equivalent: equiv,
+                    certain,
                     first_time: main.time,
                     hops: main.hop,
                     confidence: amount_claim(&mixed_in, self.config.rule).confidence(),
@@ -1067,6 +1092,32 @@ impl<'a> AccountTracer<'a> {
         timeline.sort_by_key(|(p, _, _)| *p);
         let events: Vec<Event> = timeline.iter().map(|(_, e, _)| *e).collect();
         let alloc = allocate(&events, colours.len(), self.config.rule);
+        // What each outflow (and the end) carries of sure traced funds, whatever the rule.
+        let bounds = lower_bounds(
+            &events
+                .iter()
+                .map(|e| match *e {
+                    Event::In {
+                        amount,
+                        colour: Some(ci),
+                    } => {
+                        let sure = colours[ci].certain.min(amount);
+                        Bound::In {
+                            sure,
+                            other: amount - sure,
+                        }
+                    }
+                    Event::In {
+                        amount,
+                        colour: None,
+                    } => Bound::In {
+                        sure: 0,
+                        other: amount,
+                    },
+                    Event::Out { amount } => Bound::Out { amount },
+                })
+                .collect::<Vec<_>>(),
+        );
         if alloc.shortfall > 0 {
             self.stats.shortfalls += 1;
         }
@@ -1114,11 +1165,17 @@ impl<'a> AccountTracer<'a> {
             if da == 0 && de == 0 {
                 continue;
             }
-            self.keys
-                .get_mut(key)
-                .expect("known")
-                .emitted
+            let sure = bounds[i].min(amount);
+            let sent_c = self.keys[key]
+                .emitted_certain
+                .get(pos)
+                .copied()
+                .unwrap_or_default();
+            let dc = sure.saturating_sub(sent_c).min(da);
+            let st = self.keys.get_mut(key).expect("known");
+            st.emitted
                 .insert(*pos, (sent_a.max(amount), sent_e.max(equiv)));
+            st.emitted_certain.insert(*pos, sent_c + dc);
             let main_ci = alloc.parts[i]
                 .iter()
                 .max_by_key(|(_, a)| *a)
@@ -1135,7 +1192,7 @@ impl<'a> AccountTracer<'a> {
             match &event.kind {
                 HKind::Fee => self.stats.fees += de,
                 HKind::Out(to) => {
-                    self.emit_out(key, &asset, &event, to, da, de, &main, mixed_at)
+                    self.emit_out(key, &asset, &event, to, (da, de, dc), &main, mixed_at)
                         .await
                 }
                 HKind::In(_) => {}
@@ -1148,15 +1205,21 @@ impl<'a> AccountTracer<'a> {
             .enumerate()
             .map(|(ci, _)| equiv_of(ci, usize::MAX))
             .sum();
-        self.set_rest(key, &asset, rest_amount, rest_equiv, &colours, &alloc);
+        let rest_certain = bounds.last().copied().unwrap_or(0).min(rest_amount);
+        self.set_rest(
+            key,
+            &asset,
+            (rest_amount, rest_equiv, rest_certain),
+            &colours,
+            &alloc,
+        );
     }
 
     fn set_rest(
         &mut self,
         key: &Key,
         asset: &Asset,
-        amount: u128,
-        equiv: u128,
+        (amount, equiv, certain): (u128, u128, u128),
         colours: &[Colour],
         alloc: &super::allocate::Allocation,
     ) {
@@ -1180,6 +1243,7 @@ impl<'a> AccountTracer<'a> {
         if let Some(i) = self.keys[key].rest_lead {
             self.leads[i].amount = amount;
             self.leads[i].seed_equivalent = equiv;
+            self.leads[i].certain = certain;
             self.note_mixing(i, mixed_in);
             return;
         }
@@ -1207,6 +1271,7 @@ impl<'a> AccountTracer<'a> {
             asset: asset.clone(),
             amount,
             seed_equivalent: equiv,
+            certain,
             first_time: main.time,
             hops: main.hop,
             confidence: claim.confidence(),
@@ -1226,8 +1291,7 @@ impl<'a> AccountTracer<'a> {
         asset: &Asset,
         event: &HEvent,
         to: &Address,
-        amount: u128,
-        equiv: u128,
+        (amount, equiv, certain): (u128, u128, u128),
         main: &Colour,
         mixed_at: Option<String>,
     ) {
@@ -1251,7 +1315,13 @@ impl<'a> AccountTracer<'a> {
             return;
         }
         // A swap: sent to a contract that paid this address another asset in the same tx.
-        if let Ok(Some(s)) = self.summary(to).await
+        // Not at a labelled endpoint other than a DEX or DeFi protocol (a bridge, mixer or
+        // exchange contract ends the trace even if something came back).
+        let ends_here = self.labels.lookup(to).is_some_and(|l| {
+            self.stops_at(&l) && !matches!(l.category, EntityCategory::Dex | EntityCategory::Defi)
+        });
+        if !ends_here
+            && let Ok(Some(s)) = self.summary(to).await
             && s.is_contract
             && let Ok(tx) = self.tx(&event.tx_hash).await
         {
@@ -1296,6 +1366,7 @@ impl<'a> AccountTracer<'a> {
                     amount,
                     transfer_amount: event.amount,
                     seed_equivalent: equiv,
+                    certain,
                     role: AccountFlowRole::Payment,
                     note: Some(format!("swapped via {via}")),
                     mixed_in: mixed.clone(),
@@ -1314,6 +1385,8 @@ impl<'a> AccountTracer<'a> {
                         amount: got,
                         transfer_amount: r.amount.raw,
                         seed_equivalent: share,
+                        // What came back is an allocation (ADR-0012).
+                        certain: 0,
                         role: AccountFlowRole::Swap,
                         note: Some(format!(
                             "{} {} swapped for {} via {via}: the traced share of what was sent, applied to what came back",
@@ -1332,6 +1405,7 @@ impl<'a> AccountTracer<'a> {
                             time: Some(r.time),
                             amount: got,
                             equiv: share,
+                            certain: 0,
                             hop,
                             path: path.clone(),
                             mixed_at: mixed.clone(),
@@ -1351,6 +1425,7 @@ impl<'a> AccountTracer<'a> {
             amount,
             transfer_amount: event.amount,
             seed_equivalent: equiv,
+            certain,
             role: AccountFlowRole::Payment,
             note: None,
             mixed_in: mixed_at.clone(),
@@ -1366,6 +1441,7 @@ impl<'a> AccountTracer<'a> {
                 time: Some(event.time),
                 amount,
                 equiv,
+                certain,
                 hop,
                 path,
                 mixed_at,
@@ -1427,6 +1503,29 @@ impl<'a> AccountTracer<'a> {
             })
             .collect();
         let alloc = allocate(&events, inflows.len(), self.config.rule);
+        // Per source inflow (lazily): the least of each outflow that came from it, whatever
+        // the rule.
+        let mut from_source: HashMap<usize, Vec<u128>> = HashMap::new();
+        let mut least_from = |c: usize, ei: usize| -> u128 {
+            from_source.entry(c).or_insert_with(|| {
+                lower_bounds(
+                    &events
+                        .iter()
+                        .map(|e| match *e {
+                            Event::In { amount, colour } if colour == Some(c) => Bound::In {
+                                sure: amount,
+                                other: 0,
+                            },
+                            Event::In { amount, .. } => Bound::In {
+                                sure: 0,
+                                other: amount,
+                            },
+                            Event::Out { amount } => Bound::Out { amount },
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })[ei]
+        };
         let targets: Vec<Colour> = self.keys[key].targets.values().cloned().collect();
         for target in targets {
             if target.hop >= max_hops {
@@ -1444,11 +1543,15 @@ impl<'a> AccountTracer<'a> {
             if da == 0 && de == 0 {
                 continue;
             }
-            self.keys
-                .get_mut(key)
-                .expect("known")
-                .emitted
-                .insert(target.pos, (target.amount, target.equiv));
+            let done_c = self.keys[key]
+                .emitted_certain
+                .get(&target.pos)
+                .copied()
+                .unwrap_or_default();
+            let dc = target.certain.saturating_sub(done_c).min(da);
+            let st = self.keys.get_mut(key).expect("known");
+            st.emitted.insert(target.pos, (target.amount, target.equiv));
+            st.emitted_certain.insert(target.pos, done_c + dc);
             let Some(ei) = find_event(
                 &history,
                 false,
@@ -1492,6 +1595,11 @@ impl<'a> AccountTracer<'a> {
                     .mixed_at
                     .clone()
                     .or_else(|| mixed.then(|| history[ei].tx_hash.clone()));
+                // Of the sure part of the outflow, at least what the source must have paid
+                // into it beyond the rest of the outflow came from this source.
+                let certain = (dc + least_from(*c, ei))
+                    .saturating_sub(out_amount)
+                    .min(amounts[j]);
                 if equivs[j] < self.min_amount {
                     self.stats.below_threshold += equivs[j];
                     self.small.push(AccountSmallBranch {
@@ -1516,6 +1624,7 @@ impl<'a> AccountTracer<'a> {
                     amount: amounts[j],
                     transfer_amount: e.amount,
                     seed_equivalent: equivs[j],
+                    certain,
                     role: AccountFlowRole::Source,
                     note: None,
                     mixed_in: mixed_at.clone(),
@@ -1531,6 +1640,7 @@ impl<'a> AccountTracer<'a> {
                         time: Some(e.time),
                         amount: amounts[j],
                         equiv: equivs[j],
+                        certain,
                         hop,
                         path,
                         mixed_at,
@@ -1616,6 +1726,7 @@ impl<'a> AccountTracer<'a> {
                     amount,
                     transfer_amount: g.amount.raw,
                     seed_equivalent: share,
+                    certain: 0,
                     role: AccountFlowRole::Swap,
                     note: Some(format!(
                         "{} came out of a swap: traced back through the {} given for it",
@@ -1646,6 +1757,7 @@ impl<'a> AccountTracer<'a> {
                         time: Some(g.time),
                         amount,
                         equiv: share,
+                        certain: 0,
                         hop: target.hop,
                         path: target.path.clone(),
                         mixed_at,
@@ -1676,6 +1788,7 @@ impl<'a> AccountTracer<'a> {
             asset: asset.clone(),
             amount,
             seed_equivalent: equiv,
+            certain: 0,
             first_time: target.time,
             hops: target.hop,
             confidence: Confidence::Medium,
@@ -1713,6 +1826,7 @@ impl<'a> AccountTracer<'a> {
                 let asset = self.key_asset(&key);
                 let amount: u128 = parked.iter().map(|c| c.amount).sum();
                 let equiv: u128 = parked.iter().map(|c| c.equiv).sum();
+                let certain: u128 = parked.iter().map(|c| c.certain).sum();
                 let main = parked
                     .iter()
                     .min_by_key(|c| c.hop)
@@ -1732,6 +1846,7 @@ impl<'a> AccountTracer<'a> {
                     asset,
                     amount,
                     seed_equivalent: equiv,
+                    certain,
                     first_time: main.time,
                     hops: main.hop,
                     confidence: claim.confidence(),
@@ -1742,6 +1857,20 @@ impl<'a> AccountTracer<'a> {
             }
         }
         self.leads.retain(|l| l.amount > 0 || l.seed_equivalent > 0);
+        for l in &mut self.leads {
+            l.certain = l.certain.min(l.amount);
+            // Mixed only with a little of other funds (dust): the whole amount is traced
+            // funds whatever the rule, so it is an on-chain fact after all. Identifications
+            // keep their own claim.
+            if l.amount > 0
+                && l.certain == l.amount
+                && matches!(l.kind, LeadKind::AtRest | LeadKind::Unexplored { .. })
+                && matches!(&l.claim, Claim::Inference { heuristic, .. } if heuristic.starts_with("allocation."))
+            {
+                l.claim = Claim::Fact;
+                l.confidence = Confidence::Certain;
+            }
+        }
         self.leads.sort_by(|a, b| {
             b.seed_equivalent
                 .cmp(&a.seed_equivalent)

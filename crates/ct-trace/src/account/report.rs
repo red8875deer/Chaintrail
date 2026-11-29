@@ -129,6 +129,12 @@ pub struct AccountLead {
     /// equal to `amount` unless the funds were swapped on the way.
     #[serde(with = "units")]
     pub seed_equivalent: u128,
+    /// How much of `amount` is traced funds whatever the allocation rule: the
+    /// rule-independent lower bound (TRACING.md §5). Equal to `amount` when the funds were
+    /// never mixed, or mixed only with funds too small to have replaced them (dust); 0 after
+    /// a swap. Missing in reports from before it existed: 0.
+    #[serde(with = "units", default)]
+    pub certain: u128,
     pub first_time: Option<u64>,
     pub hops: u32,
     pub confidence: Confidence,
@@ -169,6 +175,9 @@ pub struct AccountFlow {
     /// How much of the seed amount the traced part stands for (seed-asset units).
     #[serde(with = "units")]
     pub seed_equivalent: u128,
+    /// Part of `amount` that is traced funds whatever the rule (see [`AccountLead::certain`]).
+    #[serde(with = "units", default)]
+    pub certain: u128,
     pub role: AccountFlowRole,
     pub note: Option<String>,
     #[serde(default)]

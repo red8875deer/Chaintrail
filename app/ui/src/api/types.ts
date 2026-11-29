@@ -573,6 +573,11 @@ export interface AccountLead {
   /** How much of the seed amount this lead stands for (seed-asset units); equal to
    * `amount` unless the funds were swapped on the way. */
   seed_equivalent: Units;
+  /** How much of `amount` is traced funds whatever the allocation rule (the rule-independent
+   * lower bound, TRACING.md §5): equal to `amount` when the funds were never mixed or mixed
+   * only with funds too small to replace them (dust); "0" after a swap. Missing in reports
+   * from before it existed. */
+  certain?: Units;
   first_time: number | null;
   hops: number;
   confidence: Confidence;
@@ -597,6 +602,8 @@ export interface AccountFlow {
   /** The whole transfer as on chain. */
   transfer_amount: Units;
   seed_equivalent: Units;
+  /** Part of `amount` that is traced funds whatever the rule (see `AccountLead.certain`). */
+  certain?: Units;
   role: AccountFlowRole;
   note: string | null;
   mixed_in: string | null;
@@ -703,6 +710,8 @@ export interface AccountGraphEdge {
   asset: Asset;
   amount: Units;
   seed_equivalent: Units;
+  /** Part of `amount` that is traced funds whatever the rule. */
+  certain?: Units;
   role: AccountFlowRole;
   note: string | null;
   mixed_in: string | null;
