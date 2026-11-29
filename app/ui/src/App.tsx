@@ -4,6 +4,7 @@ import type { StatusView } from "./api/types";
 import { ErrorBox } from "./components/bits";
 import { extractId, formatInt } from "./lib/format";
 import { go, href, useRoute } from "./lib/route";
+import { AccountAddressView } from "./views/AccountAddressView";
 import { AccountTraceView } from "./views/AccountTraceView";
 import { AccountTxView } from "./views/AccountTxView";
 import { AddressView } from "./views/AddressView";
@@ -79,13 +80,7 @@ export function App() {
       page = <AccountTraceView key={route.chain} chain={route.chain} params={route.params} />;
       break;
     case "aaddress":
-      page = (
-        <div className="page">
-          <div className="page-inner">
-            <p className="muted">This page is not available yet.</p>
-          </div>
-        </div>
-      );
+      page = <AccountAddressView key={`${route.chain}:${route.address}`} chain={route.chain} address={route.address} />;
       break;
     case "labels":
       page = <LabelsView key={route.address ?? ""} address={route.address} />;

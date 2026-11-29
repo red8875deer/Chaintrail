@@ -195,8 +195,10 @@ export function AccountTxView({ chain, hash }: { chain: AccountChain; hash: stri
                           <td className="num" data-label="Amount">
                             <Amount units={t.amount} asset={t.asset} />
                           </td>
-                          <td className="row-actions">
-                            <TraceButtons chain={chain} tx={tx} t={t} />
+                          <td>
+                            <div className="row-actions">
+                              <TraceButtons chain={chain} tx={tx} t={t} />
+                            </div>
                           </td>
                         </tr>
                       ))}

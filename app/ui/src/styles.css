@@ -1561,8 +1561,8 @@ h1.mono {
 }
 
 @media (max-width: 900px) {
-  table.ledger.transfers td.row-actions,
-  table.ledger.activity td.row-actions {
+  table.ledger.transfers .row-actions,
+  table.ledger.activity .row-actions {
     white-space: normal;
   }
 }
