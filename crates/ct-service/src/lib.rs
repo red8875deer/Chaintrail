@@ -47,6 +47,7 @@ impl AppService {
     pub fn new(config: ServiceConfig) -> Result<Self> {
         let live = ct_providers::default_bitcoin_provider()?;
         let mut warnings = Vec::new();
+        let mut store = None;
         let (provider, cache_path): (Box<dyn BitcoinProvider>, _) = if config.no_cache {
             (Box::new(live), None)
         } else {
@@ -57,18 +58,37 @@ impl AppService {
                 })?,
             };
             match open_cache(&path, &mut warnings) {
-                Some(store) => (
-                    Box::new(ct_store::CachedBitcoin::new(
-                        live,
-                        store,
-                        ct_store::CachePolicy::default(),
-                    )),
-                    Some(path),
-                ),
+                Some(s) => {
+                    store = Some(s.clone());
+                    (
+                        Box::new(ct_store::CachedBitcoin::new(
+                            live,
+                            s,
+                            ct_store::CachePolicy::default(),
+                        )),
+                        Some(path),
+                    )
+                }
                 None => (Box::new(live), None),
             }
         };
-        let service = Self::with_provider(provider, config, cache_path)?;
+        // Ethereum and Tron share one HTTP client (per-host request spacing) and the cache.
+        let http = ct_providers::default_http_client()?;
+        let cached = |p: ct_providers::FallbackAccount| -> Box<dyn AccountProvider> {
+            match &store {
+                Some(s) => Box::new(ct_store::CachedAccount::new(
+                    p,
+                    s.clone(),
+                    ct_store::CachePolicy::default(),
+                )),
+                None => Box::new(p),
+            }
+        };
+        let ethereum = cached(ct_providers::ethereum_provider(http.clone()));
+        let tron = cached(ct_providers::tron_provider(http));
+        let service = Self::with_provider(provider, config, cache_path)?
+            .with_account_provider(ethereum)
+            .with_account_provider(tron);
         service
             .warnings
             .write()

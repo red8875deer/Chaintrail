@@ -379,17 +379,35 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
     })
 }
 
-/// The free public sources for an account chain.
+/// The free public sources for an account chain, wrapped in the local cache unless disabled.
 fn account_provider(
     chain: ct_core::Chain,
-    _no_cache: bool,
-    _path: Option<&std::path::Path>,
+    no_cache: bool,
+    path: Option<&std::path::Path>,
 ) -> Result<Box<dyn ct_providers::AccountProvider>> {
-    let http = ct_providers::http::HttpClient::new(ct_providers::http::HttpConfig::default())?;
-    match chain {
-        ct_core::Chain::Ethereum => Ok(Box::new(ct_providers::blockscout::Blockscout::eth(http))),
-        other => anyhow::bail!("{other} sources are not available in this build yet"),
+    let live = match chain {
+        ct_core::Chain::Ethereum => ct_providers::default_ethereum_provider()?,
+        ct_core::Chain::Tron => ct_providers::default_tron_provider()?,
+        ct_core::Chain::Bitcoin => anyhow::bail!("Bitcoin is not an account chain"),
+    };
+    if no_cache {
+        return Ok(Box::new(live));
     }
+    let store = open_store(path)?;
+    Ok(Box::new(ct_store::CachedAccount::new(
+        live,
+        store,
+        ct_store::CachePolicy::default(),
+    )))
+}
+
+fn open_store(path: Option<&std::path::Path>) -> Result<ct_store::Store> {
+    let path = match path {
+        Some(p) => p.to_path_buf(),
+        None => ct_store::Store::default_path()
+            .context("no user data folder found; pass --cache PATH or --no-cache")?,
+    };
+    ct_store::Store::open(&path).with_context(|| format!("opening cache {}", path.display()))
 }
 
 /// The free public provider chain, wrapped in the local cache unless disabled.
@@ -401,13 +419,7 @@ fn bitcoin_provider(
     if no_cache {
         return Ok(Box::new(live));
     }
-    let path = match path {
-        Some(p) => p.to_path_buf(),
-        None => ct_store::Store::default_path()
-            .context("no user data folder found; pass --cache PATH or --no-cache")?,
-    };
-    let store = ct_store::Store::open(&path)
-        .with_context(|| format!("opening cache {}", path.display()))?;
+    let store = open_store(path)?;
     Ok(Box::new(ct_store::CachedBitcoin::new(
         live,
         store,
