@@ -94,6 +94,15 @@ Dates are not committed; quality is.
 - [x] UI review fixes: zero address is mint/burn before labels ("Destroyed" leads); only custodial services collect deposits (a wallet paying one DEX pool is swapping); Poison amounts never facts; report carries the seed transfer; structured swap contract on flows and edges; small branches with seed equivalent and mixing; status names the Ethereum/Tron sources; account trails checked
 - [x] Real Ethereum UI fixtures (Exchange 10 case: transaction, trace, address) in mock mode and the browser checks; they found an amount label drawn over its own start node (fixed in the router)
 - [x] Real Tron UI fixtures (Hamas case: transaction, trace, address) in mock mode and the browser checks
+- [x] Phase 4 audit fixes (engine): leads that take more funds later record the mixing (an exchange lead's
+      second part through a mixed wallet was shown as a fact); backward swaps at the hop limit counted twice (200%);
+      funds parked at the hop limit at a later endpoint counted twice (170%); transfers numbered differently by two
+      sources matched by transaction and counterparty (TronGrid TRC-20 lists vs event logs, Tronscan); backward from
+      a swap output goes through the swap; swaps not decoded at labelled bridges, mixers or exchanges; a randomized
+      test with services, swaps and budgets catches these
+- [x] Phase 4 audit fixes (sources, CLI, UI): TRC-20 heights from Tronscan (50 a request); Blockscout waits 120 s for
+      answers it computes on demand; the CLI states every lead's amount basis; shares under 100% never shown as
+      "100.00%"; golden cases re-read against the documents
 - [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
       the home page's documented cases (live, and recorded in mock mode)
 - [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
