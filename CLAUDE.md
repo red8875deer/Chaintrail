@@ -28,6 +28,9 @@ next session can continue without re-deriving context.
 - `crates/ct-labels` – label packs (TOML), index, OFAC importer; `build.rs` embeds `data/labels/*.toml`
 - `data/labels` – built-in label packs + `SOURCES.md` (generated)
 - `tools/import_graphsense.py` – regenerates `gs-*.toml` packs from a GraphSense checkout
+- `tools/import_official.py` – regenerates Ethereum/Tron packs from official protocol sources
+  (DEX, bridge, mixer contracts; USDT issuer from the ledger); `tools/label_addresses.py` is
+  their shared address checks (EIP-55, Base58Check)
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests
@@ -43,7 +46,9 @@ cargo run -p ct-cli -- btc address <addr>
 cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward]
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
-# regenerate GraphSense packs: python3 tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels
+# regenerate GraphSense packs: python3 -B tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels
+# regenerate official packs: python3 -B tools/import_official.py <dir of source clones> data/labels --check-chain
+#   (prints the clone commands for missing sources; --check-chain needs network)
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
 (cd app/ui && npm run e2e)            # graph browser checks on recorded traces (after build)
