@@ -417,7 +417,8 @@ def ex_starknet(src):
     for t in r.json(p):
         a = t.get("l1_bridge_address")
         if a:
-            seen.setdefault(a.lower(), (a, []))[1].append(t["symbol"])
+            label = t["symbol"] + (f" ({t['comment']})" if t.get("comment") else "")
+            seen.setdefault(a.lower(), (a, []))[1].append(label)
     for a, symbols in seen.values():
         out.append(eth("Starknet (StarkGate bridge)", "StarkGate L1 bridge for " + ", ".join(symbols), a, r, p))
     return out
