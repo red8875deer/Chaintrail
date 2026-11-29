@@ -94,7 +94,9 @@ Dates are not committed; quality is.
 - [x] UI review fixes: zero address is mint/burn before labels ("Destroyed" leads); only custodial services collect deposits (a wallet paying one DEX pool is swapping); Poison amounts never facts; report carries the seed transfer; structured swap contract on flows and edges; small branches with seed equivalent and mixing; status names the Ethereum/Tron sources; account trails checked
 - [x] Real Ethereum UI fixtures (Exchange 10 case: transaction, trace, address) in mock mode and the browser checks; they found an amount label drawn over its own start node (fixed in the router)
 - [x] Real Tron UI fixtures (Hamas case: transaction, trace, address) in mock mode and the browser checks
-- [ ] Real swap, Poison and backward account traces as UI fixtures (synthetic fixtures cover them today)
+- [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
+      the home page's documented cases (live, and recorded in mock mode)
+- [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
 - [ ] Token balances on the address page (the freeze block re-checks only the native balance)
 - [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
 - [x] Rule-independent lower bound for amounts after dust or address-poisoning deposits (`certain` on leads, flows and edges; an amount mixed only with dust is a fact; CLI, UI and CSV say "at least X whatever the rule")

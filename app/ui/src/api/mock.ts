@@ -28,17 +28,24 @@ import ethTxExchange10 from "../../fixtures/eth_tx_exchange10.json";
 import ethAddressDp171 from "../../fixtures/eth_address_dp171.json";
 import tronTxHamas from "../../fixtures/tron_tx_hamas.json";
 import tronAddressTp36 from "../../fixtures/tron_address_tp36.json";
+import tronTxSdny from "../../fixtures/tron_tx_sdny.json";
 
-/** Real account traces, by seed transaction (loaded only when asked for). */
+/** Real account traces, by seed transaction and direction (loaded only when asked for). */
 const REAL_TRACES: Record<string, () => Promise<{ default: unknown }>> = {
-  "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b": () =>
+  "0x8de5a8ae18cc347467ee9729cfdc6d705a39dac10abb05d6c050f01cd3098e1b|forward": () =>
     import("../../fixtures/eth_trace_exchange10.json"),
-  "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23": () =>
+  "06c0bbde913f3e24d5ccdf4698c5ed04d6c2949c62badf0eae45523e7c820e23|forward": () =>
     import("../../fixtures/tron_trace_hamas.json"),
+  "80505904047bb62bcb555ae37dcf70c897661346d36a75c25e1abadcad2d0ec6|backward": () =>
+    import("../../fixtures/tron_trace_sdny.json"),
 };
 
-/** Tron transaction ids look like Bitcoin ones: these are answered as Tron. */
-const TRON_TXS = new Set([tronTxPayment.hash, tronTxHamas.hash]);
+/** Real Tron transactions (ids look like Bitcoin ones: these are answered as Tron). */
+const REAL_TRON_TXS = new Map<string, unknown>([
+  [tronTxHamas.hash, tronTxHamas],
+  [tronTxSdny.hash, tronTxSdny],
+]);
+const TRON_TXS = new Set([tronTxPayment.hash, ...REAL_TRON_TXS.keys()]);
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,7 +69,7 @@ export async function mockCall<K extends keyof Commands>(
     }
     case "account_tx": {
       const r = req as { chain: string; hash: string };
-      if (r.chain === "tron") return r.hash.trim().toLowerCase() === tronTxHamas.hash ? tronTxHamas : tronTxPayment;
+      if (r.chain === "tron") return REAL_TRON_TXS.get(r.hash.trim().toLowerCase()) ?? tronTxPayment;
       const h = r.hash.toLowerCase();
       if (h === ethTxExchange10.hash) return ethTxExchange10;
       return h === ethTxSwap.hash ? ethTxSwap : h === ethTxFailed.hash ? ethTxFailed : ethTxPayment;
@@ -77,8 +84,8 @@ export async function mockCall<K extends keyof Commands>(
     case "account_trace": {
       // Loaded only when asked for.
       const r = req as { chain: string; hash: string; direction: string; rule?: string | null };
-      const real = REAL_TRACES[r.hash.trim().toLowerCase()];
-      if (real && r.direction === "forward" && (r.rule ?? "pro_rata") === "pro_rata") return (await real()).default;
+      const real = REAL_TRACES[`${r.hash.trim().toLowerCase()}|${r.direction}`];
+      if (real && (r.rule ?? "pro_rata") === "pro_rata") return (await real()).default;
       const back = r.direction === "backward";
       const file =
         r.chain === "tron"
