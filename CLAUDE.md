@@ -54,7 +54,9 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
 # regenerate GraphSense packs: python3 -B tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels
 # regenerate official packs: python3 -B tools/import_official.py <dir of source clones> data/labels --check-chain
-#   (prints the clone commands for missing sources; --check-chain needs network)
+#   (prints the clone commands for missing sources; --check-chain needs network; add
+#   --eth-rpc https://eth.blockscout.com/api/eth-rpc where publicnode is not reachable, and
+#   --only ID,ID to check just new packs: Blockscout's endpoint is strict on rate)
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)

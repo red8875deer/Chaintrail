@@ -8,7 +8,7 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { formatShare, formatUnits, formatUtcDate, shareBasisPoints, shortId } from "../lib/format";
 import { categoryName, leadKindName } from "../lib/meaning";
-import { type MLead, type Trace, RULE_NAMES, allocationTag, assetKey, isAllocated } from "../lib/model";
+import { type MLead, type Trace, RULE_NAMES, allocationTag, assetKey, certainPart, isAllocated, isCertain } from "../lib/model";
 import { continuationTrail, href } from "../lib/route";
 import { Amount, Basis, Meter, categoryColor } from "./bits";
 
@@ -114,6 +114,22 @@ function LeadRow({
             }
           >
             {allocationTag(trace)}
+          </span>
+        )}
+        {trace.chain !== "bitcoin" && certainPart(lead) !== null && (
+          <span
+            className="small muted"
+            title="Whatever the allocation rule, at least this much of the amount is traced funds: the other funds the address held could not have covered more of it."
+          >
+            at least {formatUnits(certainPart(lead)!, lead.asset.decimals)} {lead.asset.symbol} certain
+          </span>
+        )}
+        {trace.chain !== "bitcoin" && lead.mixed_in && isCertain(lead) && (
+          <span
+            className="small muted"
+            title={`Other funds reached the address in or after transaction ${lead.mixed_in}, but too little to replace any of the traced funds (e.g. dust from a look-alike address): the amount is an on-chain fact under every rule.`}
+          >
+            fact whatever the rule
           </span>
         )}
         <span title={account ? "Transfers between the start of the trace and this lead" : "Transactions between the start of the trace and this lead"}>

@@ -273,7 +273,7 @@ fn hex_words() {
 #[tokio::test]
 #[ignore = "network"]
 async fn live_trongrid() {
-    let http = HttpClient::new(Default::default()).unwrap();
+    let http = HttpClient::new(crate::public_http_config()).unwrap();
     let t = TronGrid::mainnet(http);
     assert!(t.tip_height().await.unwrap() > 80_000_000);
     let tx = t.tx(USDT_TX).await.unwrap();
@@ -290,4 +290,50 @@ async fn live_trongrid() {
             .transfers
             .is_empty()
     );
+}
+
+/// Binance deposit address "Target Property 37" (Hamas donations affidavit, 2025): USDT
+/// received from others, so its transaction list gives no TRC-20 heights.
+const DEPOSIT: &str = "TKmyTRdBaKXviN5MCJHD7nvfmoSTQ6zzmS";
+
+/// TRC-20 heights from Tronscan's transfer list (one request) equal the heights from one
+/// transaction lookup each.
+#[tokio::test]
+async fn trc20_heights_from_tronscan_match_lookups() {
+    let me = tron(DEPOSIT);
+    let usdt = tron(USDT);
+    let (slow, fs) = api("heights_lookups");
+    let by_lookup = all_pages(&slow, &me, Some(&usdt)).await;
+    let (fast, ff) = api("heights_tronscan");
+    let fast =
+        fast.with_tronscan_heights("apilist.tronscanapi.com", "https://apilist.tronscanapi.com");
+    let by_tronscan = all_pages(&fast, &me, Some(&usdt)).await;
+    let heights = |pages: &[HistoryPage]| -> Vec<(String, u64)> {
+        pages
+            .iter()
+            .flat_map(|p| &p.transfers)
+            .map(|t| (t.tx_hash.clone(), t.block_height))
+            .collect()
+    };
+    assert!(heights(&by_lookup).len() >= TRONSCAN_HEIGHTS_MIN);
+    assert_eq!(heights(&by_lookup), heights(&by_tronscan));
+    assert!(fs.requested("gettransactioninfobyid") >= TRONSCAN_HEIGHTS_MIN);
+    assert_eq!(ff.requested("gettransactioninfobyid"), 0);
+    assert_eq!(ff.requested("token_trc20/transfers"), 1);
+}
+
+/// Target Property 36 (Hamas donations affidavit) holds one TRC-20 token (a look-alike's
+/// dust token), with its decimals and symbol from the token list.
+#[tokio::test]
+async fn token_balances_from_the_account() {
+    let (t, f) = api("token_balances");
+    let me = tron("TL192dbA29m2pyaug7m7gHCurzGbzFnLEx");
+    let b = t.token_balances(&me).await.unwrap();
+    assert_eq!(f.requested("/v1/accounts/TL192"), 1);
+    assert_eq!(b.len(), 1, "{b:?}");
+    assert_eq!(
+        b[0].asset.contract,
+        Some(tron("THxYWbzAgzQgQaYi9G4mjeL1tq1hdrZe55"))
+    );
+    assert_eq!(b[0].amount, 138_138);
 }

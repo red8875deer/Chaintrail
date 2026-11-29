@@ -28,6 +28,8 @@ describe("BTC formatting (integer maths only)", () => {
     expect(formatShare(5_828_827_793, 7_499_998_307)).toBe("77.72%");
     expect(formatShare(1, 3)).toBe("33.33%");
     expect(formatShare(1, 1_000_000)).toBe("<0.01%");
+    expect(formatShare(23_605_965_105n, 23_605_985_034n)).toBe(">99.99%");
+    expect(formatShare(5, 5)).toBe("100.00%");
     expect(formatShare(1, 0)).toBe("–");
   });
   it("shortens ids and quotes CSV", () => {

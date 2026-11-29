@@ -30,10 +30,14 @@ Code: `ct_providers::Blockscout` (`crates/ct-providers/src/blockscout.rs`), fixt
 | Transaction, its token transfers and internal transactions | `/api/v2/transactions/{h}`, `.../token-transfers`, `.../internal-transactions` |
 | Block hash when the transaction view lacks it | `/api/v2/blocks/{n}` |
 | Address details and counts | `/api/v2/addresses/{a}`, `.../counters`, `.../tabs-counters` |
+| Current ERC-20 balances (address page, freeze block) | `/api/v2/addresses/{a}/token-balances` (NFTs left out) |
 | Tip | `/api/v2/main-page/blocks` |
 | Unfetched internal transactions of 2015-2017 blocks (status `"2"`) | `/api?module=account&action=txlistinternal&startblock=…&endblock=…&offset=1` |
 
 Observed:
+- **Slow first answers:** Blockscout computes some lists on demand: the internal transactions
+  of a 2019 transaction it had not traced before took 50 s (an empty list, 2026-11-29). The
+  client waits up to 120 s for eth.blockscout.com (`PUBLIC_HOST_TIMEOUTS`), 30 s elsewhere.
 - **Limits:** REST v2 answered `x-ratelimit-limit: 180` per minute without a key. The
   Etherscan-compatible `/api` allowed only **10 requests per 15 minutes** per server
   (`Too many requests. Increase limits now at https://dev.blockscout.com`, HTTP 429 or 200),
@@ -73,8 +77,9 @@ Code: `ct_providers::TronGrid`, `ct_providers::Tronscan`; fixtures in
 | Transaction and its info (fee, result, internal transfers, event logs) | `/wallet/gettransactionbyid?value=…`, `/wallet/gettransactioninfobyid?value=…` |
 | Block hash, tip | `/wallet/getblock?id_or_num=…&detail=false`, `/wallet/getblock?detail=false` |
 | Token decimals and symbol | `/v1/trc20/info?contract_list=…` |
-| Account, contract name | `/v1/accounts/{a}`, `/wallet/getcontract?value=…&visible=true` |
+| Account, contract name, current TRC-20 balances (`trc20`) | `/v1/accounts/{a}`, `/wallet/getcontract?value=…&visible=true` |
 | Tronscan fallback | `/api/account?address=…`, `/api/contract?contract=…`, `/api/token_trc20/transfers?relatedAddress=…&limit=1`, `/api/transaction-info?hash=…`, `/api/block?number=…`, `/api/system/status` |
+| TRC-20 block heights (50 a request) | Tronscan `/api/token_trc20/transfers?relatedAddress=…&contract_address=…&start_timestamp=…&end_timestamp=…&limit=50&start=…` |
 
 Observed:
 - **Limits:** TronGrid sends no rate-limit headers and did not refuse requests at about
@@ -84,7 +89,11 @@ Observed:
   varying order, and no endpoint gives a transaction's position in its block without
   downloading the block. `min_timestamp`/`max_timestamp` compare by the second.
 - **TRC-20 list:** no block number and no event index; it also lists `Approval` events
-  (skipped). Heights are taken from the account's transaction list or transaction info.
+  (skipped). Heights are taken from the account's transaction list, then (when 3 or more
+  blocks are still missing) from Tronscan's `/api/token_trc20/transfers?relatedAddress=…&contract_address=…&start_timestamp=…&end_timestamp=…&limit=50&start=…`
+  (newest first, with `block`; used only where Tronscan lists the same transaction at the
+  same block time; checked 2026-11-29 against transaction info for the Hamas case's deposit
+  address), and for the rest from transaction info, one lookup each.
 - **Fees:** `ret[0].fee` (list) and `fee` (transaction info) are the TRX burned by the
   sender; Tronscan's `cost.fee` is only the "other" part (total = `net_fee` + `energy_fee`
   + `multi_sign_fee` + `memoFee` + `fee`). Energy paid from staked or rented resources costs

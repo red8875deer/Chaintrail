@@ -114,6 +114,9 @@ export interface MEdge {
   asset: MAsset;
   amount: bigint;
   equiv: bigint;
+  /** Account chains: part of `amount` that is traced funds whatever the rule (null: not
+   * known, Bitcoin or an older report). */
+  certain?: bigint | null;
   role: MRole;
   peel: boolean;
   note: string | null;
@@ -133,6 +136,10 @@ export interface MLead {
   asset: MAsset;
   amount: bigint;
   equiv: bigint;
+  /** Account chains: part of `amount` that is traced funds whatever the allocation rule (the
+   * rule-independent lower bound, TRACING.md §5); null when not known (Bitcoin, older
+   * reports). */
+  certain?: bigint | null;
   first_time: number | null;
   hops: number;
   confidence: Confidence;
@@ -154,6 +161,8 @@ export interface MFlow {
   equiv: bigint;
   /** Account chains: the whole transfer as on chain (the traced part is `amount`). */
   transfer: bigint | null;
+  /** Account chains: part of `amount` that is traced funds whatever the rule. */
+  certain?: bigint | null;
   role: MRole;
   peel: boolean;
   note: string | null;
@@ -421,8 +430,8 @@ export function fromAccount(view: AccountTraceView): Trace {
   // Poison: every amount is an upper bound (ADR-0012), whatever the report says about the
   // funds being mixed. An amount the report calls an on-chain fact is shown as what it is.
   const poison = r.config.rule === "poison";
-  const claimOf = (c: Claim): Claim =>
-    poison && c.kind === "fact"
+  const claimOf = (c: Claim, sure = false): Claim =>
+    poison && c.kind === "fact" && !sure
       ? {
           kind: "inference",
           heuristic: "allocation.poison",
@@ -432,8 +441,10 @@ export function fromAccount(view: AccountTraceView): Trace {
           ],
         }
       : c;
+  const certainOf = (v: string | undefined): bigint | null => (v === undefined ? null : big(v));
   const leads: MLead[] = r.leads.map((l) => {
-    const claim = claimOf(l.claim);
+    const certain = certainOf(l.certain);
+    const claim = claimOf(l.claim, certain !== null && certain > 0n && certain >= big(l.amount));
     return {
       kind: l.kind,
       title: l.title,
@@ -445,6 +456,7 @@ export function fromAccount(view: AccountTraceView): Trace {
       asset: asset(l.asset),
       amount: big(l.amount),
       equiv: big(l.seed_equivalent),
+      certain,
       first_time: l.first_time,
       hops: l.hops,
       confidence: claim === l.claim ? l.confidence : "medium",
@@ -587,6 +599,7 @@ export function fromAccount(view: AccountTraceView): Trace {
       asset: a,
       amount,
       equiv,
+      certain: certainOf(e.certain),
       role: s ? { role: "swap" } : e.role,
       peel: false,
       note: e.note,
@@ -709,6 +722,7 @@ export function fromAccount(view: AccountTraceView): Trace {
       amount: big(f.amount),
       equiv: big(f.seed_equivalent),
       transfer: big(f.transfer_amount),
+      certain: certainOf(f.certain),
       role: f.role,
       peel: false,
       note: f.note,
@@ -789,10 +803,27 @@ export function allocationTag(t: Trace): string {
   return `${RULE_NAMES[t.rule]} allocation`;
 }
 
-/** Whether a lead's amount is an allocation under the rule rather than an on-chain fact. */
-export function isAllocated(t: Trace, l: { mixed_in: string | null; asset: MAsset }): boolean {
+/** Whether a lead's amount is an allocation under the rule rather than an on-chain fact. An
+ * account amount that is all traced funds whatever the rule (`certain`, e.g. mixed only with
+ * dust) is a fact. */
+export function isAllocated(
+  t: Trace,
+  l: { mixed_in: string | null; asset: MAsset; amount?: bigint; certain?: bigint | null },
+): boolean {
+  if (t.chain !== "bitcoin" && isCertain(l)) return false;
   if (t.rule === "poison" && t.chain !== "bitcoin") return true;
   return l.mixed_in !== null || assetKey(l.asset) !== assetKey(t.seedAsset);
+}
+
+/** Whether all of an amount is traced funds whatever the rule. */
+export function isCertain(l: { amount?: bigint; certain?: bigint | null }): boolean {
+  return l.amount !== undefined && l.amount > 0n && l.certain != null && l.certain >= l.amount;
+}
+
+/** The part of an allocated amount that is traced funds whatever the rule, when there is one
+ * (null: none, or all of it). */
+export function certainPart(l: { amount: bigint; certain?: bigint | null }): bigint | null {
+  return l.certain != null && l.certain > 0n && l.certain < l.amount ? l.certain : null;
 }
 
 /** The amount text of a node, compact (graph labels): its own asset, or "X → Y" for a swap. */

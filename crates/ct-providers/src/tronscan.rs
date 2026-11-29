@@ -568,7 +568,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "network"]
     async fn live_tronscan() {
-        let t = Tronscan::mainnet(HttpClient::new(Default::default()).unwrap());
+        let t = Tronscan::mainnet(HttpClient::new(crate::public_http_config()).unwrap());
         assert!(t.tip_height().await.unwrap() > 80_000_000);
         let tx = t
             .tx("1c0004bccd78c4be3b304ef5fd7824f9dea3a6a1340968f2fdbead864fa8e759")

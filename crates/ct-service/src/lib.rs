@@ -449,6 +449,25 @@ impl AppService {
             .filter(|c| !c.is_empty());
         let summary = p.account(&address).await?;
         let page = p.recent(&address, cursor).await?;
+        // Current token balances with the first page (a failure is shown, not fatal).
+        let (tokens, tokens_error) = if cursor.is_none() {
+            match p.token_balances(&address).await {
+                Ok(t) => (
+                    Some(
+                        t.iter()
+                            .map(|b| TokenBalanceView {
+                                asset: AssetView::from(&b.asset),
+                                amount: b.amount,
+                            })
+                            .collect(),
+                    ),
+                    None,
+                ),
+                Err(e) => (None, Some(e.to_string())),
+            }
+        } else {
+            (None, None)
+        };
         let labels = self.labels();
         let transfers = page
             .transfers
@@ -490,6 +509,8 @@ impl AppService {
             labels: labels.all(&address).into_iter().map(label_view).collect(),
             transfers,
             next: page.next,
+            tokens,
+            tokens_error,
         })
     }
 

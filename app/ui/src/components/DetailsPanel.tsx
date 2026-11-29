@@ -18,8 +18,10 @@ import {
   addressHref,
   allocationTag,
   assetKey,
+  certainPart,
   groupByAsset,
   isAllocated,
+  isCertain,
   seedOutputTime,
   txHref,
 } from "../lib/model";
@@ -598,10 +600,23 @@ function AccountEdgeDetails({ trace, edge: e, onClose }: { trace: Trace; edge: M
         <p className="small">The payment this trace starts from: everything to its left is where these funds came from.</p>
       )}
       {e.note && role !== "seed" && <p className="small muted">{e.note}</p>}
-      {e.mixed_in && (
+      {e.mixed_in && isCertain(e) && (
+        <p className="small muted">
+          Other funds reached the sender in or after transaction{" "}
+          <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />, but too little to replace any of the
+          traced funds: this amount is an on-chain fact under every rule.
+        </p>
+      )}
+      {e.mixed_in && !isCertain(e) && (
         <p className="small muted">
           Amounts here are allocations ({allocationTag(t)}): the traced funds were mixed with other funds or swapped in
           transaction <Id value={e.mixed_in} short href={txHref(t, e.mixed_in)} copy={false} />.
+          {certainPart(e) !== null && (
+            <>
+              {" "}
+              Whatever the rule, at least <Amount units={certainPart(e)!} asset={e.asset} /> of it is traced funds.
+            </>
+          )}
         </p>
       )}
       <p className="small">{formatUtc(e.time, "time not recorded")}</p>
@@ -885,6 +900,19 @@ function NodeDetails({
           <p className="small muted">{leadKindExplanation(lead.kind, lead.category, t.direction, t.chain, lead.title)}</p>
           {lead.category && <p className="small">Category: {categoryName(lead.category)}</p>}
           <ClaimExplained claim={lead.claim} />
+          {account && certainPart(lead) !== null && (
+            <p className="small">
+              Whatever the rule, at least <Amount units={certainPart(lead)!} asset={lead.asset} /> of it is traced funds: the
+              other funds the addresses on the way held could not have covered more of it.
+            </p>
+          )}
+          {account && lead.mixed_in && isCertain(lead) && (
+            <p className="small muted">
+              Other funds reached an address on the way in or after transaction {shortId(lead.mixed_in)}, but too little to
+              replace any of these funds (for example dust from a look-alike address): the amount is an on-chain fact under
+              every rule.
+            </p>
+          )}
           {account && isAllocated(t, lead) && lead.claim.kind !== "inference" && (
             <p className="small muted">
               The amount is {t.rule === "poison" ? "an upper bound under the Poison rule" : `an allocation under the ${RULE_NAMES[t.rule]} rule`}

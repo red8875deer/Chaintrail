@@ -8,7 +8,10 @@ USDT and ETH was sent to an address starting with 0x742 ("Defendant Property 171
 "170 0x8bB65FB263585D04a139D4213CC6A96637FD1Fc5", "171 0x742B115424Ccda93d9228cA9aa56ec2442b94CA9"."""
 status = """Verified against the complaint and the chain (2026-11-28): full addresses in Attachment A; \
 the seed is the 194,591.33 USDT transfer from Exchange 10's wallet to DP170 (25 Sept 2019); DP170 \
-held nothing else, so the USDT reaches DP171 unmixed (194,491.33 of it; 100 went elsewhere)."""
+held nothing else, so the USDT reaches DP171 unmixed (194,491.33 of it; 100 went elsewhere). ¶59 \
+ends: "From Defendant Property 171, the ETH and USDT were sent to another virtual asset service \
+provider", which the trace finds as a busy wallet (an inferred service) after DP171 (re-read \
+2026-11-29)."""
 recording = "exchange10-2019-eth-usdt.json"
 
 [trace]

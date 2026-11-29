@@ -159,7 +159,8 @@ export function shareBasisPoints(part: number | bigint, total: number | bigint):
 
 /**
  * Share as a percentage string with two decimals, from integers only.
- * 5828827793 of 7499998307 → "77.72%". Non-zero shares under 0.005% → "<0.01%".
+ * 5828827793 of 7499998307 → "77.72%". Non-zero shares under 0.005% → "<0.01%"; shares
+ * under 100% that would round to it → ">99.99%".
  */
 export function formatShare(part: number | bigint, total: number | bigint): string {
   const t = toSats(total);
@@ -167,6 +168,8 @@ export function formatShare(part: number | bigint, total: number | bigint): stri
   const p = toSats(part);
   const bp = shareBasisPoints(p, t);
   if (bp === 0n && p > 0n) return "<0.01%";
+  // Never round a part up to the whole: 23,605.965105 of 23,605.985034 is not "100.00%".
+  if (bp >= 10_000n && p < t) return ">99.99%";
   const whole = bp / 100n;
   const frac = (bp % 100n).toString().padStart(2, "0");
   return `${whole}.${frac}%`;

@@ -394,4 +394,18 @@ pub struct AccountAddressView {
     pub transfers: Vec<AddressTransferView>,
     /// Cursor for older movements; `None` when there are no more.
     pub next: Option<String>,
+    /// Current token balances (first page only; `None` on later pages). Spam tokens are
+    /// included: look-alikes of known tokens must be flagged where they are shown.
+    pub tokens: Option<Vec<TokenBalanceView>>,
+    /// Why the token balances could not be listed, when they could not.
+    pub tokens_error: Option<String>,
+}
+
+/// One current token balance.
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenBalanceView {
+    pub asset: AssetView,
+    /// Base units (decimal string in JSON).
+    #[serde(with = "ct_trace::account::report::units")]
+    pub amount: u128,
 }

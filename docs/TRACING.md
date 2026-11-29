@@ -282,7 +282,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
 - **Facts and allocations.** An amount moved from an address that held only traced funds of
   that asset is an on-chain fact; once it also held other funds (or the history needed a
   credit it does not show, such as staking withdrawals), amounts are allocations (Medium)
-  and the lead says where the mixing happened.
+  and the lead says where the mixing happened. Every lead, flow and graph edge also carries
+  the part of its amount that is traced funds **whatever the rule** (`certain`, §5): when
+  only dust was mixed in (address poisoning), that is the whole amount and the amount is a
+  fact again.
 - **Endpoints.** Labels that stop (§2); contracts (funds sent to a contract are pooled:
   "Sent to a contract", named from labels or the verified contract name); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
@@ -295,7 +298,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
 - **Same transfer, two sources.** A transfer is recognised by its transaction, block and
   index within it, not by its position in the block: token transfer lists (Blockscout,
   TronGrid) do not say where a transaction sits in its block, while the transaction
-  lookup does.
+  lookup does. When the indexes differ too (TronGrid's TRC-20 lists number an address's own
+  transfers in a transaction, its lookups number event logs; Tronscan uses its own order),
+  the transfer is the one of the same transaction with the same counterparty (and at least
+  the amount).
 - **Order within a Tron block.** Tron sources do not give the order of transactions in a
   block, so within one block incoming transfers are taken to come first, then fees, then
   outgoing transfers (an address cannot spend what it has not received). Ethereum
@@ -368,6 +374,23 @@ The rule used is recorded with every trace. Under Poison, once other funds have 
 counted as traced (they arrived while traced funds were held, or were held when traced
 funds arrived), every later amount from that address is an upper bound, never a fact.
 
+**Rule-independent lower bound (account chains).** However the rules disagree, a payment
+can carry other funds only up to what the address could hold of them when it paid: that is
+most if every earlier payment took the traced funds first. So at least *payment − the most
+other funds it could have held* of each payment is traced funds under **every** rule
+(`ct_trace::account::lower_bounds`; tested against all five rules). The bound is carried
+from address to address on the certain parts only (the uncertain part of a traced inflow
+counts as other funds), so it holds for the whole path. Backward, the least each source
+must have paid into an outflow is found the same way, per source. A swap's output has no
+bound (amounts after a swap are allocations, ADR-0012). Leads report it as `certain`:
+- `certain` = amount: the amount is an on-chain fact whatever the rule. This is the usual
+  case after **dust** from look-alike addresses (address poisoning): the few units cannot
+  have replaced the traced funds. Funds at rest and branches not followed are then facts
+  (Certain); identifications keep their own claim.
+- 0 < `certain` < amount: the amount is an allocation; "at least `certain` of it whatever
+  the rule" is shown next to it.
+- `certain` = 0: nothing is certain (the other funds could have covered the whole payment).
+
 ## 6. Confidence
 
 | Level | Meaning |
@@ -417,7 +440,7 @@ Account chains (`tests/golden/account/`, recorded with `chaintrail eth|tron trac
 | Exchange 10 hack (2019), Ethereum USDT | Forfeiture complaint 1:20-cv-02396 (D.D.C.), ¶¶ 50, 59, Attachment A | 194,591.33 USDT → Defendant Property 170 → DP171 (194,491.33; 100 went elsewhere), then a busy wallet | Yes: full addresses in Attachment A |
 | Exchange 3 hack (2019), Ethereum YEE token | Same complaint, ¶ 35 | 4,342,294.43 YEE → DP5 → DP6 (a busy exchange wallet) | Yes: full addresses in Attachment A |
 | SDNY Tether seizure (2025), Tron USDT, backward | Verified complaint, US v. All USD Tether held in ten TRON addresses, ¶ 51c | 12.5M USDT into TVmYF… traced back: 9M of it from the TWzSi… "Entity A" address through a pass-through | Partly: the complaint prints address prefixes; the full address is matched on chain |
-| Hamas donations (2025), Tron USDT | Seizure affidavit, ¶ 76 | TP36's 43,700.50 USDT → about 23,600 to Binance user 419517072 (TP37) and about 20,000 to Binance user 128863638, both found as deposit addresses of one busy wallet, gas-funded by one wallet | Partly: TP35–37 are the affidavit's addresses; the second deposit address is matched by amount and time |
+| Hamas donations (2025), Tron USDT | Seizure affidavit, ¶ 76 | TP36's 43,700.50 USDT → about 23,600 to Binance user 419517072 (TP37) and about 20,000 to Binance user 128863638, both found as deposit addresses of one busy wallet, gas-funded by one wallet; after the look-alike dust, at least 23,605.965029 USDT to TP37 whatever the rule | Partly: TP35–37 are the affidavit's addresses; the second deposit address is matched by amount and time |
 
 The first real Ethereum run found that a seed transfer was counted twice (token lists give
 no position in the block); the first real Tron runs found that one rate-limited reply could
@@ -430,10 +453,11 @@ Each case file quotes the document and states exactly what is and is not verifie
 - **Monero, shielded Zcash:** not traceable. The trace records the entry point.
 - **Off-chain exchanges / instant swappers:** the link between deposit and withdrawal is
   inside the service. Matching by amount and time is reported as *probable* at best.
-- **Tron token histories are slow on the free API:** TronGrid's TRC-20 lists give no block
-  numbers, so each incoming transfer whose block is not in the address's transaction list
-  costs one lookup (about 3 a second). A first trace through busy Tron addresses can take
-  minutes; the local cache makes repeats instant.
+- **Tron token histories cost extra requests on the free APIs:** TronGrid's TRC-20 lists
+  give no block numbers, so the heights of incoming transfers come from Tronscan's transfer
+  list (50 a request, about 1 a second) and, where Tronscan does not list them, one lookup
+  each (about 2 a second). A first trace through busy Tron addresses can still take a
+  minute or more; the local cache makes repeats instant.
 - **Account-chain balances the history does not show** (staking, rewards, Tether's
   destruction of frozen funds, which emits no transfer) appear as "Credited without a
   transfer" backward, or as a shortfall in the replay.

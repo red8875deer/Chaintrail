@@ -37,7 +37,9 @@ Dates are not committed; quality is.
 - [x] Golden cases: 3 publicly documented traces replayed offline as regression tests (Colonial Pipeline, Silk Road "Individual X", Bitfinex hack)
 - [x] Golden-case quotes checked against the original court documents (Colonial and Silk Road verified; Bitfinex document names no addresses)
 - [x] Dormancy rule: consolidations of long-dormant coins are not mistaken for service sweeps (found by the Bitfinex golden case)
-- [ ] Bridge deposit addresses (needed with Ethereum support, Phase 4)
+- [ ] Bridge deposit addresses (needed with Ethereum support, Phase 4): bridge **contracts** are labelled
+      (canonical L2 bridges, Wormhole, BTTC, Hop, Synapse, Ronin; Phase 4); Celer, Across, Stargate and
+      Allbridge lack a permissively licensed official list (`tools/import_official.py` REJECTED)
 - [ ] Fresh exchange proof-of-reserves lists directly from the exchanges (current lists date from 2022)
 - [ ] Large packs as optional downloads (BitMEX 336k addresses, sextortion IOCs after licence review)
 
@@ -77,7 +79,7 @@ Dates are not committed; quality is.
 - [x] Blockscout adapter (native, internal, ERC-20 transfers)
 - [x] TronGrid adapter (TRX, TRC-20), Tronscan fallback; account-chain cache (`CachedAccount`)
 - [x] Ethereum and Tron labels from official sources (`tools/import_official.py`): DEX routers
-      and vaults, canonical bridges, Tornado Cash pools, USDT issuer; every address checked on
+      and vaults, canonical bridges, Hop, Synapse and Ronin bridges, Tornado Cash pools, USDT issuer; every address checked on
       its chain; wrong-chain and testnet GraphSense labels removed; OFAC ETH/TRX/USDT mapping
       tested
 - [x] Deposit-address detection
@@ -92,10 +94,22 @@ Dates are not committed; quality is.
 - [x] UI review fixes: zero address is mint/burn before labels ("Destroyed" leads); only custodial services collect deposits (a wallet paying one DEX pool is swapping); Poison amounts never facts; report carries the seed transfer; structured swap contract on flows and edges; small branches with seed equivalent and mixing; status names the Ethereum/Tron sources; account trails checked
 - [x] Real Ethereum UI fixtures (Exchange 10 case: transaction, trace, address) in mock mode and the browser checks; they found an amount label drawn over its own start node (fixed in the router)
 - [x] Real Tron UI fixtures (Hamas case: transaction, trace, address) in mock mode and the browser checks
-- [ ] Real swap, Poison and backward account traces as UI fixtures (synthetic fixtures cover them today)
-- [ ] Token balances on the address page (the freeze block re-checks only the native balance)
-- [ ] Faster Tron token histories (TRC-20 lists give no block numbers: one lookup per incoming transfer)
-- [ ] Rule-independent lower bound for amounts after dust or address-poisoning deposits (they make every later amount an allocation today)
+- [x] Phase 4 audit fixes (engine): leads that take more funds later record the mixing (an exchange lead's
+      second part through a mixed wallet was shown as a fact); backward swaps at the hop limit counted twice (200%);
+      funds parked at the hop limit at a later endpoint counted twice (170%); transfers numbered differently by two
+      sources matched by transaction and counterparty (TronGrid TRC-20 lists vs event logs, Tronscan); backward from
+      a swap output goes through the swap; swaps not decoded at labelled bridges, mixers or exchanges; a randomized
+      test with services, swaps and budgets catches these
+- [x] Phase 4 audit fixes (sources, CLI, UI): TRC-20 heights from Tronscan (50 a request); Blockscout waits 120 s for
+      answers it computes on demand; the CLI states every lead's amount basis; shares under 100% never shown as
+      "100.00%"; golden cases re-read against the documents
+- [x] Real backward account trace as a UI fixture (SDNY Tether seizure, Tron); the Ethereum/Tron court cases are on
+      the home page's documented cases (live, and recorded in mock mode)
+- [ ] Real swap and Poison account traces as UI fixtures (synthetic fixtures cover them today)
+- [x] Token balances on the address page (official tokens first, look-alikes flagged, others folded); the freeze
+      block re-checks the token's balance too
+- [x] Faster Tron token histories: TRC-20 block heights from Tronscan's transfer list (50 a request) instead of one lookup per incoming transfer; lookups only for what Tronscan does not list
+- [x] Rule-independent lower bound for amounts after dust or address-poisoning deposits (`certain` on leads, flows and edges; an amount mixed only with dust is a fact; CLI, UI and CSV say "at least X whatever the rule")
 
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)

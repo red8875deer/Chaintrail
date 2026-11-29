@@ -305,6 +305,47 @@ fn libr(events: &[Event], colours: usize) -> Allocation {
     a
 }
 
+/// One movement for [`lower_bounds`]: an inflow split into funds known to be traced whatever
+/// the rule (`sure`) and any other funds, or an outflow (a transfer or a fee).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    In { sure: u128, other: u128 },
+    Out { amount: u128 },
+}
+
+/// The rule-independent lower bound (TRACING.md §5): for every outflow, how much of it must
+/// have been sure funds whatever the allocation rule, and (last element) how much of what is
+/// still held must be. An outflow can carry other funds only up to what the address could
+/// hold of them at that moment; that is most when every earlier outflow took the sure funds
+/// first, so the bound is the outflow minus the other funds held on that path. A few units of
+/// dust from a stranger therefore lower the bound by those units only, while every rule's
+/// amount is an allocation. Credits the history lacks count as other funds (as in
+/// [`allocate`]). Returns one entry per event (0 for inflows) plus the end.
+pub fn lower_bounds(events: &[Bound]) -> Vec<u128> {
+    let (mut sure, mut other) = (0u128, 0u128);
+    let mut out = Vec::with_capacity(events.len() + 1);
+    for e in events {
+        match *e {
+            Bound::In { sure: s, other: o } => {
+                sure += s;
+                other += o;
+                out.push(0);
+            }
+            Bound::Out { amount } => {
+                if amount > sure + other {
+                    other += amount - sure - other;
+                }
+                out.push(amount.saturating_sub(other));
+                let from_sure = sure.min(amount);
+                sure -= from_sure;
+                other -= amount - from_sure;
+            }
+        }
+    }
+    out.push(sure);
+    out
+}
+
 /// `a * b / c` rounded down, exact for all `u128` inputs (`c > 0`, result fits `u128` when
 /// `a <= c` or `b <= c`).
 pub fn mul_div(a: u128, b: u128, c: u128) -> u128 {
@@ -511,6 +552,88 @@ mod tests {
         assert_eq!(apportion(10, &[1, 1, 1]), vec![4, 3, 3]);
         assert_eq!(apportion(7, &[0, 0]), vec![7, 0]);
         assert_eq!(apportion(5, &[0, 2]), vec![0, 5]);
+    }
+
+    #[test]
+    fn lower_bounds_ignore_dust_but_not_real_funds() {
+        use Bound::{In as BIn, Out as BOut};
+        // 100 traced, then 1 unit of dust, then the whole 101 paid out: at least 100 of it
+        // is traced whatever the rule.
+        let b = lower_bounds(&[
+            BIn {
+                sure: 100,
+                other: 0,
+            },
+            BIn { sure: 0, other: 1 },
+            BOut { amount: 101 },
+        ]);
+        assert_eq!(b, vec![0, 0, 100, 0]);
+        // 100 other funds first: a payment of 50 may be all other funds; of 150, 50 is sure.
+        let b = lower_bounds(&[
+            BIn {
+                sure: 0,
+                other: 100,
+            },
+            BIn {
+                sure: 100,
+                other: 0,
+            },
+            BOut { amount: 50 },
+            BOut { amount: 150 },
+        ]);
+        assert_eq!(b, vec![0, 0, 0, 50, 0]);
+        // Nothing paid: what is held is sure up to the sure inflows.
+        let b = lower_bounds(&[BIn { sure: 70, other: 5 }, BOut { amount: 10 }]);
+        assert_eq!(b, vec![0, 5, 60]);
+        // A payment beyond what the history shows: the missing credit is other funds.
+        let b = lower_bounds(&[BIn { sure: 10, other: 0 }, BOut { amount: 25 }]);
+        assert_eq!(b, vec![0, 10, 0]);
+    }
+
+    /// Every rule's traced amount is at least the bound, on random histories.
+    #[test]
+    fn every_rule_is_at_least_the_lower_bound() {
+        let mut x: u64 = 0x1234_5678_9ABC_DEF1;
+        let mut next = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _ in 0..2_000 {
+            let mut ev = Vec::new();
+            let mut bounds = Vec::new();
+            for _ in 0..(1 + next(12)) {
+                match next(3) {
+                    0 => {
+                        let a = 1 + next(1_000) as u128;
+                        ev.push(tin(a, 0));
+                        bounds.push(Bound::In { sure: a, other: 0 });
+                    }
+                    1 => {
+                        let a = 1 + next(30) as u128;
+                        ev.push(uin(a));
+                        bounds.push(Bound::In { sure: 0, other: a });
+                    }
+                    _ => {
+                        let a = 1 + next(1_000) as u128;
+                        ev.push(out(a));
+                        bounds.push(Bound::Out { amount: a });
+                    }
+                }
+            }
+            let lb = lower_bounds(&bounds);
+            for rule in [ProRata, Fifo, Lifo, Libr, Poison] {
+                let a = allocate(&ev, 1, rule);
+                for (i, e) in ev.iter().enumerate() {
+                    if let Out { .. } = e {
+                        assert!(a.traced(i) >= lb[i], "{rule:?} {ev:?} {lb:?} {a:?}");
+                    }
+                }
+                let held: u128 = a.end.iter().map(|(_, v)| v).sum();
+                assert!(held >= lb[ev.len()], "{rule:?} end {ev:?} {lb:?} {a:?}");
+            }
+        }
     }
 
     #[test]

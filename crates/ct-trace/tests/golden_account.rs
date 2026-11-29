@@ -63,6 +63,10 @@ struct Expect {
     why: String,
     /// The part of the address the document prints (documents often redact the start).
     document_suffix: Option<String>,
+    /// …of which at least this much is traced funds whatever the allocation rule (the
+    /// rule-independent lower bound, base units, string).
+    #[serde(default)]
+    min_certain_units: Option<String>,
 }
 
 #[tokio::test]
@@ -150,6 +154,27 @@ async fn golden_account_cases() {
                     })
                     .map(|f| f.seed_equivalent)
                     .sum::<u128>();
+            let certain: u128 = report
+                .flows
+                .iter()
+                .filter(|f| {
+                    if forward {
+                        f.to == target
+                    } else {
+                        f.from == target
+                    }
+                })
+                .map(|f| f.certain)
+                .sum();
+            if let Some(m) = &e.min_certain_units {
+                let m: u128 = m.parse().unwrap();
+                if certain < m {
+                    failures.push(format!(
+                        "{}: expected ≥ {m} certain at {}, found {certain}",
+                        case.case.id, e.address
+                    ));
+                }
+            }
             let min: u128 = e.min_units.parse().unwrap();
             if reached < min {
                 failures.push(format!(

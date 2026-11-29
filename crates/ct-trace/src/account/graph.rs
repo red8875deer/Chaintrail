@@ -59,6 +59,9 @@ pub struct AccountGraphEdge {
     pub amount: u128,
     #[serde(with = "units")]
     pub seed_equivalent: u128,
+    /// Part of `amount` that is traced funds whatever the rule (see `AccountLead::certain`).
+    #[serde(with = "units", default)]
+    pub certain: u128,
     pub role: AccountFlowRole,
     pub note: Option<String>,
     pub mixed_in: Option<String>,
@@ -141,6 +144,10 @@ pub fn build(report: &AccountTraceReport) -> AccountGraphView {
             Some(&i) => {
                 edges[i].amount += f.amount;
                 edges[i].seed_equivalent += f.seed_equivalent;
+                edges[i].certain += f.certain;
+                if edges[i].mixed_in.is_none() {
+                    edges[i].mixed_in = f.mixed_in.clone();
+                }
             }
             None => {
                 edges.push(AccountGraphEdge {
@@ -153,6 +160,7 @@ pub fn build(report: &AccountTraceReport) -> AccountGraphView {
                     asset: f.asset.clone(),
                     amount: f.amount,
                     seed_equivalent: f.seed_equivalent,
+                    certain: f.certain,
                     role: f.role.clone(),
                     note: f.note.clone(),
                     mixed_in: f.mixed_in.clone(),

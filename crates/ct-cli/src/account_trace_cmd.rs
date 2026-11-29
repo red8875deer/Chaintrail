@@ -209,12 +209,28 @@ fn render_lead(out: &mut String, n: usize, l: &AccountLead, r: &AccountTraceRepo
         Claim::Attribution { url: Some(u), .. } => writeln!(out, "      source  {u}")?,
         _ => {}
     }
-    if let (Some(m), false) = (&l.mixed_in, matches!(l.claim, Claim::Inference { .. })) {
-        writeln!(
-            out,
-            "      amount  an allocation under the {} rule: the funds were mixed with others in {m}",
-            r.allocation
-        )?;
+    // The amount's own basis, apart from the identification's (every lead kind).
+    let said = matches!(&l.claim, Claim::Inference { heuristic, .. } if heuristic.starts_with("allocation."));
+    if let Some(m) = &l.mixed_in {
+        if l.certain >= l.amount && l.amount > 0 {
+            writeln!(
+                out,
+                "      amount  on-chain fact whatever the rule: the other funds mixed in ({m}) were too small to replace any of it"
+            )?;
+        } else if l.certain > 0 {
+            writeln!(
+                out,
+                "      amount  an allocation under the {} rule (funds mixed or swapped in {m}); at least {} of it is traced funds whatever the rule",
+                r.allocation,
+                units(&l.asset, l.certain)
+            )?;
+        } else if !said {
+            writeln!(
+                out,
+                "      amount  an allocation under the {} rule: the funds were mixed with others (or swapped) in {m}",
+                r.allocation
+            )?;
+        }
     }
     Ok(())
 }

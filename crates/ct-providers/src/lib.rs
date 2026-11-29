@@ -40,11 +40,21 @@ pub const PUBLIC_HOST_INTERVALS: &[(&str, std::time::Duration)] = &[
     ),
 ];
 
-/// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] applied.
+/// Hosts that compute some answers on demand and need longer than the default timeout:
+/// eth.blockscout.com took 50 s to list the internal transactions of a 2019 transaction it
+/// had not traced before (an empty list; Nov 2026), so every 30 s attempt timed out.
+pub const PUBLIC_HOST_TIMEOUTS: &[(&str, std::time::Duration)] =
+    &[("eth.blockscout.com", std::time::Duration::from_secs(120))];
+
+/// The shared HTTP settings with [`PUBLIC_HOST_INTERVALS`] and [`PUBLIC_HOST_TIMEOUTS`]
+/// applied.
 pub fn public_http_config() -> HttpConfig {
     let mut config = HttpConfig::default();
     for (host, gap) in PUBLIC_HOST_INTERVALS {
         config.host_intervals.insert((*host).to_string(), *gap);
+    }
+    for (host, t) in PUBLIC_HOST_TIMEOUTS {
+        config.host_timeouts.insert((*host).to_string(), *t);
     }
     config
 }
@@ -63,10 +73,16 @@ pub fn ethereum_provider(http: HttpClient) -> FallbackAccount {
 
 /// Tron from api.trongrid.io with apilist.tronscanapi.com as fallback (for `account`,
 /// `tx` and the tip; Tronscan cannot page history). `account` asks Tronscan first: it
-/// counts activity exactly, TronGrid only up to one page.
+/// counts activity exactly, TronGrid only up to one page. TronGrid takes TRC-20 rows' block
+/// heights from Tronscan's transfer list (50 a request instead of one lookup each).
 pub fn tron_provider(http: HttpClient) -> FallbackAccount {
     FallbackAccount::new(vec![
-        Box::new(TronGrid::mainnet(http.clone())),
+        Box::new(
+            TronGrid::mainnet(http.clone()).with_tronscan_heights(
+                "apilist.tronscanapi.com",
+                "https://apilist.tronscanapi.com",
+            ),
+        ),
         Box::new(Tronscan::mainnet(http)),
     ])
     .with_account_order(&[1, 0])
@@ -105,6 +121,10 @@ mod tests {
         assert_eq!(tron.chain(), ct_core::Chain::Tron);
         assert_eq!(tron.name(), "api.trongrid.io");
         let config = public_http_config();
+        assert_eq!(
+            config.host_timeouts["eth.blockscout.com"],
+            std::time::Duration::from_secs(120)
+        );
         assert_eq!(
             config.host_intervals["eth.blockscout.com"],
             std::time::Duration::from_millis(400)

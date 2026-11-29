@@ -35,7 +35,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use ct_core::{
     AccountSummary, AccountTx, Address, Amount, Asset, BlockRef, Chain, FeePayment, HistoryPage,
-    Transfer, TransferKind,
+    TokenBalance, Transfer, TransferKind,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -47,6 +47,13 @@ use crate::window::{self, Dir, Reach};
 
 /// Block-height lookups (`gettransactioninfobyid`) for TRC-20 rows run this many at a time.
 const HEIGHT_LOOKUPS_IN_FLIGHT: usize = 2;
+/// With a Tronscan height source: rows still without a height after the transaction list
+/// that are looked up one by one; more are asked from Tronscan's transfer list first.
+pub const TRONSCAN_HEIGHTS_MIN: usize = 3;
+/// Rows per request of Tronscan's transfer list (its maximum).
+const TRONSCAN_ROWS: usize = 50;
+/// Most Tronscan requests for the heights of one history page.
+const TRONSCAN_MAX_PAGES: usize = 8;
 
 /// Rows asked per list request (TronGrid's maximum).
 pub const LIST_LIMIT: usize = 200;
@@ -68,6 +75,8 @@ pub struct TronGrid {
     http: Arc<dyn Transport>,
     limit: usize,
     page_rows: usize,
+    /// Tronscan (name, API root) for TRC-20 rows' block heights, 50 a request.
+    heights_from: Option<(String, String)>,
 }
 
 impl TronGrid {
@@ -91,7 +100,21 @@ impl TronGrid {
             http,
             limit: LIST_LIMIT,
             page_rows: HISTORY_PAGE_ROWS,
+            heights_from: None,
         }
+    }
+
+    /// Takes TRC-20 rows' block heights from Tronscan's transfer list (`name`, API root
+    /// `base`, e.g. apilist.tronscanapi.com) when a page has several rows without one: 50
+    /// rows a request instead of one transaction lookup each. A height is used only where
+    /// Tronscan lists the same transaction at the same block time; the rest are looked up.
+    pub fn with_tronscan_heights(
+        mut self,
+        name: impl Into<String>,
+        base: impl Into<String>,
+    ) -> Self {
+        self.heights_from = Some((name.into(), base.into().trim_end_matches('/').to_string()));
+        self
     }
 
     /// Rows asked per list request (1-200) and most movements on a history page.
@@ -247,6 +270,7 @@ impl TronGrid {
     async fn heights(
         &self,
         address: &Address,
+        token: Option<&Address>,
         rows: &[Trc20Row],
         mut known: HashMap<u64, u64>,
     ) -> Result<HashMap<u64, u64>> {
@@ -273,6 +297,23 @@ impl TronGrid {
         for t in &txs {
             known.insert(t.block_timestamp, t.block_number);
         }
+        let left: Vec<&Trc20Row> = rows
+            .iter()
+            .filter(|r| !known.contains_key(&r.block_timestamp))
+            .collect();
+        let blocks_left = missing.keys().filter(|ts| !known.contains_key(ts)).count();
+        if blocks_left >= TRONSCAN_HEIGHTS_MIN
+            && let Some((name, base)) = &self.heights_from
+        {
+            match self
+                .tronscan_heights(name, base, address, token, &left)
+                .await
+            {
+                Ok(found) => known.extend(found),
+                // The rest are looked up one by one.
+                Err(e) => tracing::warn!(address = %address, error = %e, "Tronscan heights failed"),
+            }
+        }
         // One lookup per remaining block, a few at a time: each takes a round trip, and the
         // client's per-host spacing keeps the rate within TronGrid's limit.
         use futures_util::stream::{self, StreamExt, TryStreamExt};
@@ -287,6 +328,52 @@ impl TronGrid {
             .await?;
         known.extend(found);
         Ok(known)
+    }
+
+    /// Heights (by block timestamp) of `rows` from Tronscan's TRC-20 transfer list for the
+    /// same address, token and time range: only where Tronscan lists the same transaction
+    /// at the same block time.
+    async fn tronscan_heights(
+        &self,
+        name: &str,
+        base: &str,
+        address: &Address,
+        token: Option<&Address>,
+        rows: &[&Trc20Row],
+    ) -> Result<HashMap<u64, u64>> {
+        let want: HashMap<String, u64> = rows
+            .iter()
+            .map(|r| (r.transaction_id.to_ascii_lowercase(), r.block_timestamp))
+            .collect();
+        let (Some(lo), Some(hi)) = (
+            rows.iter().map(|r| r.block_timestamp).min(),
+            rows.iter().map(|r| r.block_timestamp).max(),
+        ) else {
+            return Ok(HashMap::new());
+        };
+        let blocks: HashSet<u64> = want.values().copied().collect();
+        let mut found: HashMap<u64, u64> = HashMap::new();
+        for page in 0..TRONSCAN_MAX_PAGES {
+            let mut url = format!(
+                "{base}/api/token_trc20/transfers?relatedAddress={address}&start_timestamp={lo}\
+                 &end_timestamp={hi}&limit={TRONSCAN_ROWS}&start={}",
+                page * TRONSCAN_ROWS
+            );
+            if let Some(t) = token {
+                url.push_str(&format!("&contract_address={t}"));
+            }
+            let list: TronscanTransfers = get_json(self.http.as_ref(), name, &url).await?;
+            let n = list.token_transfers.len();
+            for r in list.token_transfers {
+                if want.get(&r.transaction_id.to_ascii_lowercase()) == Some(&r.block_ts) {
+                    found.insert(r.block_ts, r.block);
+                }
+            }
+            if n < TRONSCAN_ROWS || blocks.iter().all(|b| found.contains_key(b)) {
+                break;
+            }
+        }
+        Ok(found)
     }
 
     /// `(timestamp, height)` of the block holding `txid`.
@@ -341,7 +428,7 @@ impl TronGrid {
                 rows.sort_by_key(Keyed::key);
                 let (rows, h) = cut(rows, h, self.page_rows);
                 let most = rows.iter().map(Keyed::key).max();
-                let heights = self.heights(address, &rows, HashMap::new()).await?;
+                let heights = self.heights(address, token, &rows, HashMap::new()).await?;
                 let mut page = HistoryPage {
                     transfers: self.build_trc20(address, &rows, &heights)?,
                     ..HistoryPage::default()
@@ -384,7 +471,7 @@ impl TronGrid {
             .iter()
             .map(|t| (t.block_timestamp, t.block_number))
             .collect();
-        let heights = self.heights(address, &tokens, known).await?;
+        let heights = self.heights(address, None, &tokens, known).await?;
         let mut transfers = self.build_native(address, &txs, false).await?.transfers;
         transfers.extend(self.build_trc20(address, &tokens, &heights)?);
         sort_transfers(&mut transfers);
@@ -869,6 +956,20 @@ struct Trc20Row {
     value: String,
 }
 
+/// Tronscan `/api/token_trc20/transfers` (only what the heights need).
+#[derive(Debug, Deserialize)]
+struct TronscanTransfers {
+    #[serde(default)]
+    token_transfers: Vec<TronscanTransfer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TronscanTransfer {
+    transaction_id: String,
+    block_ts: u64,
+    block: u64,
+}
+
 /// `/wallet/gettransactionbyid`: `{}` when unknown.
 #[derive(Debug, Deserialize)]
 struct WalletTx {
@@ -952,6 +1053,9 @@ struct V1Account {
     latest_opration_time: Option<u64>,
     #[serde(rename = "type", default)]
     kind: Option<String>,
+    /// TRC-20 balances: one `{contract: amount}` object per token.
+    #[serde(default)]
+    trc20: Vec<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1016,6 +1120,44 @@ impl AccountProvider for TronGrid {
         summary.tx_count = self.counts(address, List::Txs).await?;
         summary.token_transfer_count = self.counts(address, List::Trc20).await?;
         Ok(summary)
+    }
+
+    /// TRC-20 balances from the account (decimals and symbols from the token list); tokens
+    /// TronGrid knows no decimals for, or with amounts beyond 128 bits (spam), are skipped.
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        require_chain(Chain::Tron, address)?;
+        let accounts: V1Accounts = self.get(&format!("/v1/accounts/{address}")).await?;
+        let Some(a) = accounts.data.into_iter().next() else {
+            return Ok(Vec::new());
+        };
+        let mut raw: Vec<(Address, String)> = Vec::new();
+        for m in a.trc20 {
+            for (contract, value) in m {
+                if let Ok(c) = Address::parse(Chain::Tron, &contract) {
+                    raw.push((c, value));
+                }
+            }
+        }
+        let contracts: Vec<Address> = raw.iter().map(|(c, _)| c.clone()).collect();
+        let mut assets = HashMap::new();
+        // A few contracts a request (spam tokens can make the list long).
+        for chunk in contracts.chunks(20) {
+            assets.extend(self.token_info(chunk).await?);
+        }
+        let mut out = Vec::new();
+        for (c, value) in raw {
+            let Some(asset) = assets.get(&c) else {
+                continue;
+            };
+            match Amount::from_raw_str(&value, asset.decimals) {
+                Ok(v) if v.raw > 0 => out.push(TokenBalance {
+                    asset: asset.clone(),
+                    amount: v.raw,
+                }),
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     async fn history(

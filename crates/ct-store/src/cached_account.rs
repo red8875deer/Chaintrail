@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage};
+use ct_core::{AccountSummary, AccountTx, Address, Chain, HistoryPage, TokenBalance};
 use ct_providers::account::normalize_tx_hash;
 use ct_providers::{AccountProvider, Result};
 
@@ -288,6 +288,11 @@ impl<P: AccountProvider> AccountProvider for CachedAccount<P> {
         })
         .await;
         Ok(page)
+    }
+
+    /// Current balances change all the time: never cached.
+    async fn token_balances(&self, address: &Address) -> Result<Vec<TokenBalance>> {
+        self.inner.token_balances(address).await
     }
 }
 
