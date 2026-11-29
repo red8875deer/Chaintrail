@@ -40,9 +40,9 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | Crate | Status | Responsibility |
 |---|---|---|
 | `ct-core` | done (Bitcoin, account chains) | Domain types. No I/O. Everything else depends on it. Account chains: `Transfer` with its `ChainPosition`, `FeePayment`, `AccountSummary`, `AccountTx`, `HistoryPage`. |
-| `ct-providers` | Bitcoin done; Ethereum/Tron in Phase 4 | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`). Converts API JSON into `ct-core` types. |
-| `ct-cli` | `check`, `btc address`, `btc tx`, `btc trace` | Command-line front end. |
-| `ct-store` | done (Bitcoin) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever. |
+| `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`). Converts API JSON into `ct-core` types. |
+| `ct-cli` | `check`, `btc`/`eth`/`tron` `address`, `tx`, `trace`, `labels`, `serve` | Command-line front end. |
+| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever (account chains: once deeper than 64 / 20 blocks). |
 | `ct-heuristics` | Bitcoin done; account: busy wallets, deposit addresses | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
 | `ct-trace` | Bitcoin done; account engine (`account/`) done | Bitcoin engine (`btc.rs`) and account engine (`account/`: allocation rules, timeline replay, swaps, report, graph, in-memory provider and record/replay). |
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |

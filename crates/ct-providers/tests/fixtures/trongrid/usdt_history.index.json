@@ -1,0 +1,6 @@
+{
+  "https://api.trongrid.io/v1/accounts/TWhM1wFtEbqMNXiffbhDFEmzuS7r4tGj2h/transactions/trc20?only_confirmed=true&order_by=block_timestamp,asc&limit=50&contract_address=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t": "usdt_history-000.json",
+  "https://api.trongrid.io/v1/accounts/TWhM1wFtEbqMNXiffbhDFEmzuS7r4tGj2h/transactions?only_confirmed=true&order_by=block_timestamp,asc&limit=50&min_timestamp=1555472529000&max_timestamp=1596209370999": "usdt_history-001.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=0f0d80add90614892e178e0103162a462fb4df7df634f461ea9815d1806afa59": "usdt_history-002.json",
+  "https://api.trongrid.io/wallet/gettransactioninfobyid?value=7a9ea06d77e56b798f19fd368ee689449ace7d4b6174ad047f9eee850ddf2890": "usdt_history-003.json"
+}
