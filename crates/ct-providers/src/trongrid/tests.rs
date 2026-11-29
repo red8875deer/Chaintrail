@@ -273,7 +273,7 @@ fn hex_words() {
 #[tokio::test]
 #[ignore = "network"]
 async fn live_trongrid() {
-    let http = HttpClient::new(Default::default()).unwrap();
+    let http = HttpClient::new(crate::public_http_config()).unwrap();
     let t = TronGrid::mainnet(http);
     assert!(t.tip_height().await.unwrap() > 80_000_000);
     let tx = t.tx(USDT_TX).await.unwrap();

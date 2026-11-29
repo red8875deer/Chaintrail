@@ -40,7 +40,7 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | Crate | Status | Responsibility |
 |---|---|---|
 | `ct-core` | done (Bitcoin, account chains) | Domain types. No I/O. Everything else depends on it. Account chains: `Transfer` with its `ChainPosition`, `FeePayment`, `AccountSummary`, `AccountTx`, `HistoryPage`. |
-| `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`). Converts API JSON into `ct-core` types. |
+| `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`: `account`, `history`, `tx`, `recent`, `token_balances`). Converts API JSON into `ct-core` types. TronGrid takes TRC-20 block heights from Tronscan's transfer list. |
 | `ct-cli` | `check`, `btc`/`eth`/`tron` `address`, `tx`, `trace`, `labels`, `serve` | Command-line front end. |
 | `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache + cases. Confirmed blocks never change, so cached txs are reused forever (account chains: once deeper than 64 / 20 blocks). |
 | `ct-heuristics` | Bitcoin done; account: busy wallets, deposit addresses | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |

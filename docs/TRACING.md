@@ -298,7 +298,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
 - **Same transfer, two sources.** A transfer is recognised by its transaction, block and
   index within it, not by its position in the block: token transfer lists (Blockscout,
   TronGrid) do not say where a transaction sits in its block, while the transaction
-  lookup does.
+  lookup does. When the indexes differ too (TronGrid's TRC-20 lists number an address's own
+  transfers in a transaction, its lookups number event logs; Tronscan uses its own order),
+  the transfer is the one of the same transaction with the same counterparty (and at least
+  the amount).
 - **Order within a Tron block.** Tron sources do not give the order of transactions in a
   block, so within one block incoming transfers are taken to come first, then fees, then
   outgoing transfers (an address cannot spend what it has not received). Ethereum

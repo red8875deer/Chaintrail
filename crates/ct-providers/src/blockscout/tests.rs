@@ -427,7 +427,8 @@ fn utc_timestamps() {
 #[tokio::test]
 #[ignore = "network"]
 async fn live_blockscout() {
-    let http = HttpClient::new(Default::default()).unwrap();
+    // The app's settings: Blockscout needs its longer timeout for some first answers.
+    let http = HttpClient::new(crate::public_http_config()).unwrap();
     let b = Blockscout::eth(http);
     assert!(b.tip_height().await.unwrap() > 26_000_000);
     let tx = b.tx(SWAP).await.unwrap();
