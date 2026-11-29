@@ -8,6 +8,7 @@ import tronBackward from "../../fixtures/synthetic-tron_trace_backward.json";
 import btcForward from "../../fixtures/btc_trace_forward.json";
 import { leadsCsv } from "./export";
 import { buildDisplay, displayPath, leadPath, leadSpine, nodeForLead } from "./graph";
+import { nodeStyleKey } from "./meaning";
 import { assetKey, fromAccount, fromBtc, isAllocated, nodeAmountText, toTrace } from "./model";
 
 const views: [string, AccountTraceView][] = [
@@ -119,6 +120,8 @@ describe("swaps", () => {
   it("backward: the address gave ETH for the USDT it paid; the exchange is drawn once per asset", () => {
     const t = fromAccount(ethBackward as unknown as AccountTraceView);
     const s = t.graph.nodes.find((n) => n.kind === "swap")!;
+    // Named from the labelled pool that paid the USDT.
+    expect(s.label).toMatch(/^Swap via Example DEX USDT\/ETH pool/);
     expect(s.swap!.gave.map((x) => x.asset.symbol)).toEqual(["ETH"]);
     expect(s.swap!.got.map((x) => x.asset.symbol)).toEqual(["USDT"]);
     const exchange = t.graph.nodes.filter((n) => n.entity?.startsWith("Example Exchange"));
@@ -140,9 +143,21 @@ describe("rules and origins", () => {
     expect(same.reduce((s, l) => s + l.amount, 0n)).toBeGreaterThan(same.reduce((s, l) => s + l.equiv, 0n));
   });
 
-  it("ends backward at newly issued tokens", () => {
+  it("ends backward at newly issued tokens, drawn as an origin (not mining)", () => {
     const t = fromAccount(tronBackward as unknown as AccountTraceView);
-    expect(t.leads.some((l) => l.title === "Newly issued USDT" && l.kind.kind === "mined")).toBe(true);
+    const i = t.leads.findIndex((l) => l.title === "Newly issued USDT" && l.kind.kind === "mined");
+    expect(i).toBeGreaterThanOrEqual(0);
+    const n = nodeForLead(t, i)!;
+    expect(n.label).toBe("Newly issued USDT");
+    expect(nodeStyleKey(n)).toBe("origin");
+  });
+
+  it("keeps the name of an address credited without a transfer (funds also passed through it)", () => {
+    const t = fromAccount(ethBackward as unknown as AccountTraceView);
+    const i = t.leads.findIndex((l) => l.title === "Credited without a transfer");
+    const n = nodeForLead(t, i)!;
+    expect(n.label).not.toMatch(/Credited/);
+    expect(n.equivOut).toBeGreaterThan(0n);
   });
 });
 

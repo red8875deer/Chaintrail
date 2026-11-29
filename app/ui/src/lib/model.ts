@@ -77,6 +77,7 @@ export interface MSwap {
 
 export interface MNode {
   id: string;
+  chain: Chain;
   kind: NodeKind | "swap";
   address: string | null;
   txid: string | null;
@@ -235,6 +236,7 @@ export function fromBtc(view: TraceView): Trace {
   }));
   const node = (n: GraphNode): MNode => ({
     id: n.id,
+    chain: "bitcoin",
     kind: n.kind,
     address: n.address,
     txid: n.txid,
@@ -390,7 +392,9 @@ function findSwaps(view: AccountTraceView): SwapParts[] {
           x.target === e.source &&
           assetKey(asset(x.asset)) !== assetKey(asset(e.asset)),
       );
-      const via = view.graph.nodes.find((n) => n.id === e.target)?.entity ?? `contract ${shortId(e.target, 8, 6)}`;
+      // Named from the contract that paid out (a labelled pool), else the one paid.
+      const named = (id: string | undefined) => (id ? view.graph.nodes.find((n) => n.id === id)?.entity : undefined);
+      const via = named(got[0]?.source) ?? named(e.target) ?? `contract ${shortId(e.target, 8, 6)}`;
       add(e.tx_hash, e.source, via, [e], got);
     }
   }
@@ -469,9 +473,13 @@ export function fromAccount(view: AccountTraceView): Trace {
   const rustNode = new Map(view.graph.nodes.map((n) => [n.id, n]));
   const nodes = new Map<string, MNode>();
   const blank = (id: string, address: string, a: MAsset): MNode => {
-    const rn = rustNode.get(address);
+    const found = rustNode.get(address);
+    // The report's graph names a node after a "Credited without a transfer" lead; the
+    // address keeps its own name here (see below).
+    const rn = found?.entity?.startsWith("Credited without") ? { ...found, label: shortId(address, 8, 6), entity: null, category: null, confidence: null } : found;
     return {
       id,
+      chain,
       kind: "address",
       address,
       txid: null,
@@ -500,6 +508,7 @@ export function fromAccount(view: AccountTraceView): Trace {
     const contracts = [...new Set([...s.gave.map((e) => e.target), ...s.got.map((e) => e.source)])];
     nodes.set(s.id, {
       id: s.id,
+      chain,
       kind: "swap",
       address: null,
       txid: s.txid,
@@ -609,12 +618,15 @@ export function fromAccount(view: AccountTraceView): Trace {
 
   // Leads on their nodes (an endpoint first, else the largest).
   const named = (l: MLead) => l.kind.kind === "endpoint" || l.kind.kind === "mined";
+  // An address "credited without a transfer" keeps its own name: the funds also passed
+  // through it, and the credit is one of its leads.
+  const credited = (l: MLead) => l.kind.kind === "mined" && !/^Newly issued/.test(l.title);
   leads.forEach((l, i) => {
     if (!l.address) return;
     const n = nodeFor(l.address, l.asset);
     n.leadAmount += l.amount;
     n.hop = Math.min(n.hop, l.hops);
-    if (named(l)) {
+    if (named(l) && !credited(l)) {
       n.entity = l.title;
       n.category = l.category;
       n.confidence = l.confidence;

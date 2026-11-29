@@ -29,6 +29,7 @@
   --n-unexplored: #9aa7b1;
   --n-transaction: #6b4fa0;
   --n-swap: #2e62b5;
+  --n-origin: #8a6a2a;
   --n-address: #71899b;
 
   --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -65,6 +66,7 @@
     --n-unexplored: #5d6d7b;
     --n-transaction: #a58bd6;
     --n-swap: #6d9ae6;
+    --n-origin: #c79e4f;
     --n-address: #6f8799;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
     color-scheme: dark;

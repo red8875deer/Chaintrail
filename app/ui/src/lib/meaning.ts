@@ -263,6 +263,7 @@ export type NodeStyleKey =
   | "unexplored"
   | "transaction"
   | "swap"
+  | "origin"
   | "address";
 
 export interface NodeStyleInfo {
@@ -289,6 +290,10 @@ export const NODE_STYLES: Record<NodeStyleKey, NodeStyleInfo> = {
   at_rest: { name: "Funds at rest", description: "Unspent: the funds are still here" },
   unexplored: { name: "Not followed", description: "The trace stopped at a limit" },
   transaction: { name: "Transaction", description: "A transaction shown as one point" },
+  origin: {
+    name: "Origin (issued or credited)",
+    description: "Tokens newly issued here, or credits a history does not show as transfers (rewards, withdrawals)",
+  },
   swap: {
     name: "Swap",
     description: "Traced value exchanged for another asset (a DEX swap); the trace continues in the asset received",
@@ -310,6 +315,8 @@ export function categoryStyle(c: EntityCategory): NodeStyleKey | null {
 
 /** What `nodeStyleKey` needs of a graph node (Bitcoin or account model). */
 export interface StyledNode {
+  /** Account chains have origins (issued or credited funds), not mining. */
+  chain?: Chain;
   seed: boolean;
   kind: NodeKind | "swap";
   category: EntityCategory | null;
@@ -331,7 +338,7 @@ export function nodeStyleKey(n: StyledNode): NodeStyleKey {
       case "unexplored":
         return "unexplored";
       case "mined":
-        return "mining";
+        return n.chain && n.chain !== "bitcoin" ? "origin" : "mining";
       case "endpoint":
         break;
     }

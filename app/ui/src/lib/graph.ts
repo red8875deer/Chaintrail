@@ -47,6 +47,7 @@ export const NODE_SHAPES: Record<NodeStyleKey, string> = {
   unexplored: "ellipse",
   transaction: "round-tag",
   swap: "concave-hexagon",
+  origin: "barrel",
   address: "ellipse",
 };
 
