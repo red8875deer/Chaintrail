@@ -124,6 +124,7 @@ was checked to be a contract on its chain (`--check-chain`).
 |---|---:|---:|---|---|---|---|
 | `uniswap` | 16 | 0 | dex | 2026-11-24 | https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments | Uniswap/docs (MIT) |
 | `1inch` | 2 | 0 | dex | 2026-09-24 | https://github.com/1inch/limit-order-protocol#deployments--audits-limit-orders-protocol-v4 | 1inch/1inch-docs (no licence file), 1inch/limit-order-protocol (MIT) |
+| `0x-protocol` | 3 | 0 | dex | 2026-11-25 | https://github.com/0xProject/protocol/blob/development/packages/contract-addresses/addresses.json | 0xProject/0x-settler (MIT), 0xProject/protocol (Apache-2.0) |
 
 ### Official sources considered and not used
 
