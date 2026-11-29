@@ -46,6 +46,19 @@ pub struct PackSummary {
     pub labels: usize,
     /// Where it was loaded from: "built-in" or a file path.
     pub origin: String,
+    /// SHA3-256 of the pack file (lowercase hex): which version of the pack was used. Anyone
+    /// can check it against the file (`openssl dgst -sha3-256 <file>`). A pack added without
+    /// its file ([`LabelIndex::add_pack`]) is hashed as [`PackFile::to_toml`] writes it.
+    pub digest: String,
+}
+
+/// SHA3-256 of `bytes`, lowercase hex.
+pub fn sha3_hex(bytes: &[u8]) -> String {
+    use sha3::{Digest, Sha3_256};
+    Sha3_256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// All loaded labels, indexed by address.
@@ -64,7 +77,7 @@ impl LabelIndex {
     pub fn with_builtin() -> Result<Self, LabelError> {
         let mut index = Self::new();
         for (name, text) in crate::builtin_packs() {
-            index.add_pack(PackFile::parse(text, name)?, "built-in")?;
+            index.add_pack_text(text, name, "built-in")?;
         }
         Ok(index)
     }
@@ -72,6 +85,27 @@ impl LabelIndex {
     /// Add a pack. A pack with the same id as an existing one replaces it (so a freshly
     /// downloaded OFAC list replaces the built-in snapshot).
     pub fn add_pack(&mut self, pack: PackFile, origin: &str) -> Result<usize, LabelError> {
+        let digest = sha3_hex(pack.to_toml().as_bytes());
+        self.insert(pack, origin, digest)
+    }
+
+    /// Parse a pack file's text and add it ([`Self::add_pack`]), recording the file's digest.
+    pub fn add_pack_text(
+        &mut self,
+        text: &str,
+        name_for_errors: &str,
+        origin: &str,
+    ) -> Result<usize, LabelError> {
+        let pack = PackFile::parse(text, name_for_errors)?;
+        self.insert(pack, origin, sha3_hex(text.as_bytes()))
+    }
+
+    fn insert(
+        &mut self,
+        pack: PackFile,
+        origin: &str,
+        digest: String,
+    ) -> Result<usize, LabelError> {
         let labels = pack.labels()?;
         let id = pack.pack.id.clone();
         if self.packs.iter().any(|p| p.meta.id == id) {
@@ -102,6 +136,7 @@ impl LabelIndex {
             meta: pack.pack,
             labels: count,
             origin: origin.to_string(),
+            digest,
         });
         Ok(count)
     }
@@ -126,8 +161,10 @@ impl LabelIndex {
             let name = p.display().to_string();
             let loaded = std::fs::read_to_string(&p)
                 .map_err(|e| e.to_string())
-                .and_then(|text| PackFile::parse(&text, &name).map_err(|e| e.to_string()))
-                .and_then(|pack| self.add_pack(pack, &name).map_err(|e| e.to_string()));
+                .and_then(|text| {
+                    self.add_pack_text(&text, &name, &name)
+                        .map_err(|e| e.to_string())
+                });
             match loaded {
                 Ok(n) => total += n,
                 Err(e) => problems.push(format!("label pack {name} was skipped: {e}")),
@@ -158,7 +195,7 @@ impl LabelIndex {
                 source: e,
             })?;
             let name = p.display().to_string();
-            total += self.add_pack(PackFile::parse(&text, &name)?, &name)?;
+            total += self.add_pack_text(&text, &name, &name)?;
         }
         Ok(total)
     }
@@ -176,6 +213,18 @@ impl LabelIndex {
 
     pub fn packs(&self) -> &[PackSummary] {
         &self.packs
+    }
+
+    /// One digest for all the label data in use: SHA3-256 over each pack's id and digest,
+    /// sorted by id (`id digest` lines). Two indexes with the same packs give the same value.
+    pub fn digest(&self) -> String {
+        let mut lines: Vec<String> = self
+            .packs
+            .iter()
+            .map(|p| format!("{} {}\n", p.meta.id, p.digest))
+            .collect();
+        lines.sort();
+        sha3_hex(lines.concat().as_bytes())
     }
 
     /// Number of labelled addresses.
@@ -258,6 +307,40 @@ bitcoin = ["1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"]
         i.add_pack(pack(USER_PACK_ID, "My Label", "exchange", "high"), "test")
             .unwrap();
         assert_eq!(i.lookup(&genesis()).unwrap().entity, "My Label");
+    }
+
+    #[test]
+    fn digests_identify_pack_versions() {
+        let text = "[pack]\nid = \"a\"\ntitle = \"t\"\nsource = \"https://example.org\"\nlicence = \"CC0\"\ncategory = \"exchange\"\nconfidence = \"high\"\n[[group]]\nentity = \"E\"\nbitcoin = [\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\"]\n";
+        let mut i = LabelIndex::new();
+        i.add_pack_text(text, "a.toml", "test").unwrap();
+        // The file's own digest, as `openssl dgst -sha3-256` prints it.
+        assert_eq!(i.packs()[0].digest, sha3_hex(text.as_bytes()));
+        assert_eq!(
+            sha3_hex(b""),
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+        );
+        let first = i.digest();
+        let mut same = LabelIndex::new();
+        same.add_pack_text(text, "copy.toml", "elsewhere").unwrap();
+        assert_eq!(same.digest(), first, "same packs, same digest");
+        // A changed pack (one more address) changes both digests.
+        let mut changed = LabelIndex::new();
+        changed
+            .add_pack_text(
+                &text.replace("\"]", "\", \"1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2\"]"),
+                "a.toml",
+                "test",
+            )
+            .unwrap();
+        assert_ne!(changed.packs()[0].digest, i.packs()[0].digest);
+        assert_ne!(changed.digest(), first);
+        // Built-in packs are hashed as the files in data/labels.
+        let builtin = LabelIndex::with_builtin().unwrap();
+        let (name, text) = crate::builtin_packs()[0];
+        let id = PackFile::parse(text, name).unwrap().pack.id;
+        let p = builtin.packs().iter().find(|p| p.meta.id == id).unwrap();
+        assert_eq!(p.digest, sha3_hex(text.as_bytes()));
     }
 
     #[test]

@@ -464,6 +464,7 @@ dependencies = [
  "ct-core",
  "quick-xml",
  "serde",
+ "sha3",
  "tempfile",
  "thiserror",
  "toml",
