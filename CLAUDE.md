@@ -30,7 +30,9 @@ next session can continue without re-deriving context.
 - `tools/import_graphsense.py` – regenerates `gs-*.toml` packs from a GraphSense checkout
 - `crates/ct-service` – `AppService`: every UI command; `views.rs` is the UI contract
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
-  `fixtures/` are real responses for mock mode and tests
+  `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
+  by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
+  `lib/model.ts` turns Bitcoin and account traces into one model for graph, leads, details and exports
 - `app/src-tauri` – Tauri 2 shell (own Cargo workspace; MPL deps allowed here only, ADR-0009)
 
 ## Commands
@@ -44,6 +46,7 @@ cargo run -p ct-cli -- btc trace <txid> [--vout N | --to ADDR] [--backward]
 cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | labels update-ofac
 # regenerate built-in OFAC snapshot: labels update-ofac --file SDN.XML --out data/labels/ofac-sdn.toml
 # regenerate GraphSense packs: python3 tools/import_graphsense.py <graphsense-tagpacks checkout> data/labels
+cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
 (cd app/ui && npm run e2e)            # graph browser checks on recorded traces (after build)
@@ -65,7 +68,8 @@ Linux GUI testing: `xvfb-run` + `import -window root` screenshots; Playwright is
 - Heuristic thresholds/weights live as named constants next to their tests; change them
   together with `docs/TRACING.md`.
 - Dependency licences: see ADR-0007 (no copyleft without a decision).
-- UI: amounts are integer sats, formatted with BigInt helpers in `app/ui/src/lib/format.ts`;
-  never present an inference or label as a fact (use `describeClaim`, `Basis`).
+- UI: amounts are integer base units (sats; wei/sun/token units as decimal strings), formatted with the
+  BigInt helpers in `app/ui/src/lib/format.ts` (`formatUnits`); never present an inference or label as a
+  fact (use `describeClaim`, `Basis`; account amounts after mixing or a swap are allocations, `isAllocated`).
 - Label data: only sources allowed by ADR-0008; never scrape explorer label pages. Add the
   pack to the allowlist in `tools/import_graphsense.py` or document the source in SOURCES.md.
