@@ -1,0 +1,6 @@
+{
+  "https://eth.blockscout.com/api/v2/blocks/13000033": "tx_failed-003.json",
+  "https://eth.blockscout.com/api/v2/transactions/0x98b742ee9dc2b2842e31d0782a2a0c336009ba245219dae6372d4e28ef9d8d89": "tx_failed-000.json",
+  "https://eth.blockscout.com/api/v2/transactions/0x98b742ee9dc2b2842e31d0782a2a0c336009ba245219dae6372d4e28ef9d8d89/internal-transactions": "tx_failed-002.json",
+  "https://eth.blockscout.com/api/v2/transactions/0x98b742ee9dc2b2842e31d0782a2a0c336009ba245219dae6372d4e28ef9d8d89/token-transfers": "tx_failed-001.json"
+}

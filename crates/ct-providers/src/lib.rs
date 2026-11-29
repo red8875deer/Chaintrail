@@ -6,15 +6,20 @@
 
 pub mod account;
 pub mod bitcoin;
+pub mod blockscout;
 pub mod error;
 pub mod esplora;
+#[cfg(test)]
+mod fixtures;
 pub mod http;
+mod window;
 
-pub use account::AccountProvider;
+pub use account::{AccountProvider, FallbackAccount};
 pub use bitcoin::{BitcoinProvider, FallbackBitcoin};
+pub use blockscout::Blockscout;
 pub use error::{ProviderError, Result};
 pub use esplora::Esplora;
-pub use http::{HttpClient, HttpConfig};
+pub use http::{HttpClient, HttpConfig, Transport};
 
 /// A Bitcoin provider using mempool.space with blockstream.info as fallback,
 /// sharing one rate-limited HTTP client.
