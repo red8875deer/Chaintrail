@@ -16,9 +16,13 @@
 // (dashed border = inferred, solid = fact or label).
 
 import type { ElementDefinition, StylesheetJsonBlock } from "cytoscape";
-import type { GraphEdge, GraphNode, TraceView } from "../api/types";
-import { formatBtcShort, shareBasisPoints, shortId } from "./format";
+import type { AccountTraceView, TraceView } from "../api/types";
+import { formatUnitsShort, shareBasisPoints, shortId } from "./format";
 import { NODE_STYLES, type NodeStyleKey, nodeStyleKey } from "./meaning";
+import { type MAsset, type MEdge, type MNode, type Trace, groupByAsset, nodeAmountText, toTrace } from "./model";
+
+/** Any trace: the model, or a Bitcoin or account view (converted once, cached). */
+export type AnyTrace = Trace | TraceView | AccountTraceView;
 
 export interface Palette {
   ink: string;
@@ -42,6 +46,7 @@ export const NODE_SHAPES: Record<NodeStyleKey, string> = {
   at_rest: "ellipse",
   unexplored: "ellipse",
   transaction: "round-tag",
+  swap: "concave-hexagon",
   address: "ellipse",
 };
 
@@ -74,9 +79,13 @@ export function labelWidth(label: string): number {
   return label.length * 7.4 + 6;
 }
 
-function basis(view: TraceView, n: GraphNode): "fact" | "inference" | "attribution" | "none" {
+const max = (...xs: bigint[]): bigint => xs.reduce((a, b) => (b > a ? b : a));
+/** Larger first (for sorts). */
+const desc = (a: bigint, b: bigint): number => (b > a ? 1 : b < a ? -1 : 0);
+
+function basis(t: Trace, n: MNode): "fact" | "inference" | "attribution" | "none" {
   if (!n.lead) return n.entity ? "attribution" : "none";
-  const lead = view.report.leads[n.lead.index];
+  const lead = t.leads[n.lead.index];
   return lead ? lead.claim.kind : "none";
 }
 
@@ -86,34 +95,53 @@ function clip(label: string, max = 48): string {
   return label.length > max ? `${label.slice(0, max - 1).trimEnd()}…` : label;
 }
 
-export function nodeSize(amount: number, seedAmount: number): number {
-  const share = seedAmount > 0 ? Math.min(1, amount / seedAmount) : 0;
-  return Math.round(24 + 34 * Math.sqrt(share));
+/** Share of the traced amount as a fraction, for sizes only (from integers; never shown). */
+function sizeShare(part: bigint, total: bigint): number {
+  if (total <= 0n) return 0;
+  const p = part > total ? total : part < 0n ? 0n : part;
+  return Number((p * 1_000_000_000_000n) / total) / 1e12;
 }
 
-export function edgeWidth(amount: number, seedAmount: number): number {
-  const share = seedAmount > 0 ? Math.min(1, amount / seedAmount) : 0;
-  return Math.round((1.25 + 9 * Math.sqrt(share)) * 10) / 10;
+export function nodeSize(equiv: bigint, seedAmount: bigint): number {
+  return Math.round(24 + 34 * Math.sqrt(sizeShare(equiv, seedAmount)));
 }
 
-/** The traced amount at a node: what passed through it, or what ended there if more. A node
- * where part of the funds stopped (e.g. not followed) but more moved on shows the larger. */
-export function nodeAmount(n: GraphNode): number {
-  return Math.max(n.lead?.amount ?? 0, n.amount_in, n.amount_out);
+export function edgeWidth(equiv: bigint, seedAmount: bigint): number {
+  return Math.round((1.25 + 9 * Math.sqrt(sizeShare(equiv, seedAmount))) * 10) / 10;
+}
+
+/** The traced amount at a node, as a seed equivalent: what passed through it, or what ended
+ * there if more. A node where part of the funds stopped but more moved on shows the larger. */
+export function nodeEquiv(n: MNode): bigint {
+  return max(n.lead?.equiv ?? 0n, n.equivIn, n.equivOut);
+}
+
+/** The same in the node's own asset (for its label). */
+export function nodeAmount(n: MNode): bigint {
+  return max(n.leadAmount, n.amountIn, n.amountOut);
+}
+
+/** "1.20 ETH", or "1.20 ETH + 300.00 USDT" for transfers in several assets. Bitcoin lines
+ * carry the number only (one asset; the legend and the PNG say BTC). */
+function amountsLabel(xs: { asset: MAsset; amount: bigint }[], unit = true): string {
+  return groupByAsset(xs)
+    .map((x) => `${formatUnitsShort(x.amount, x.asset.decimals)}${unit ? ` ${x.asset.symbol}` : ""}`)
+    .join(" + ");
 }
 
 /** Every route by which the traced funds reached a lead from the start: the lead and all
  * its ancestors (forward: what sent funds to it, transitively; backward: what it funded on
  * the way to the start). Siblings of the same transactions are not on it. */
-export function leadPath(view: TraceView, leadIndex: number): { nodes: Set<string>; edges: Set<string> } {
+export function leadPath(view: AnyTrace, leadIndex: number): { nodes: Set<string>; edges: Set<string> } {
+  const t = toTrace(view);
   const nodes = new Set<string>();
   const edges = new Set<string>();
-  const start = nodeForLead(view, leadIndex);
-  if (!view.report.leads[leadIndex] || !start) return { nodes, edges };
-  const forward = view.report.direction === "forward";
+  const start = nodeForLead(t, leadIndex);
+  if (!t.leads[leadIndex] || !start) return { nodes, edges };
+  const forward = t.direction === "forward";
   // Edges by the node they lead back from.
-  const back = new Map<string, GraphEdge[]>();
-  for (const e of view.graph.edges) {
+  const back = new Map<string, MEdge[]>();
+  for (const e of t.graph.edges) {
     if (e.source === e.target) continue;
     const from = forward ? e.target : e.source;
     (back.get(from) ?? back.set(from, []).get(from)!).push(e);
@@ -137,21 +165,22 @@ export function leadPath(view: TraceView, leadIndex: number): { nodes: Set<strin
 /** The main route from a lead back to the start: at each step the largest transfer on the
  * lead's path. This is what must be drawn to show the lead; other routes are drawn if large
  * enough (tiny side transfers of the same transactions would only add clutter). */
-export function leadSpine(view: TraceView, leadIndex: number): { nodes: Set<string>; edges: Set<string> } {
-  const path = leadPath(view, leadIndex);
+export function leadSpine(view: AnyTrace, leadIndex: number): { nodes: Set<string>; edges: Set<string> } {
+  const t = toTrace(view);
+  const path = leadPath(t, leadIndex);
   const nodes = new Set<string>();
   const edges = new Set<string>();
-  const start = nodeForLead(view, leadIndex);
+  const start = nodeForLead(t, leadIndex);
   if (!start) return { nodes, edges };
-  const forward = view.report.direction === "forward";
+  const forward = t.direction === "forward";
   let cur = start.id;
   nodes.add(cur);
   for (;;) {
-    const back = view.graph.edges.filter(
+    const back = t.graph.edges.filter(
       (e) => path.edges.has(e.id) && e.source !== e.target && (forward ? e.target === cur : e.source === cur),
     );
     if (back.length === 0) break;
-    const e = back.reduce((a, b) => (b.amount > a.amount ? b : a));
+    const e = back.reduce((a, b) => (b.equiv > a.equiv ? b : a));
     const next = forward ? e.source : e.target;
     edges.add(e.id);
     if (nodes.has(next)) break;
@@ -162,16 +191,16 @@ export function leadSpine(view: TraceView, leadIndex: number): { nodes: Set<stri
 }
 
 /** The graph node where a lead ends (several leads can end at one address). */
-export function nodeForLead(view: TraceView, leadIndex: number): GraphNode | undefined {
-  return view.graph.nodes.find((n) => n.lead && (n.lead.index === leadIndex || n.lead.others.includes(leadIndex)));
+export function nodeForLead(view: AnyTrace, leadIndex: number): MNode | undefined {
+  return toTrace(view).graph.nodes.find((n) => n.lead && (n.lead.index === leadIndex || n.lead.others.includes(leadIndex)));
 }
 
-export function edgeById(view: TraceView, id: string): GraphEdge | undefined {
-  return view.graph.edges.find((e) => e.id === id);
+export function edgeById(view: AnyTrace, id: string): MEdge | undefined {
+  return toTrace(view).graph.edges.find((e) => e.id === id);
 }
 
-export function nodeById(view: TraceView, id: string): GraphNode | undefined {
-  return view.graph.nodes.find((n) => n.id === id);
+export function nodeById(view: AnyTrace, id: string): MNode | undefined {
+  return toTrace(view).graph.nodes.find((n) => n.id === id);
 }
 
 // ---- display graph ----------------------------------------------------------------------
@@ -194,11 +223,14 @@ export interface DisplayGroup {
   kind: "group" | "chain";
   /** Report node ids it stands for, largest first. */
   members: string[];
-  /** Traced amount entering the group. */
-  amount: number;
-  /** Chains: traced amount leaving the last address (the rest left in hidden branches or
-   * went to fees). Groups: same as `amount`. */
-  amountOut: number;
+  /** Traced value entering the group, as a seed equivalent (shares and sizes). */
+  equiv: bigint;
+  /** Chains: traced value leaving the last address (the rest left in hidden branches or
+   * went to fees), as a seed equivalent. Groups: same as `equiv`. */
+  equivOut: bigint;
+  /** The same in the transfers' own assets. */
+  amounts: { asset: MAsset; amount: bigint }[];
+  amountsOut: { asset: MAsset; amount: bigint }[];
   styleKey: NodeStyleKey;
 }
 
@@ -223,23 +255,24 @@ export interface Display {
 const isGroupId = (id: string) => id.startsWith("group:") || id.startsWith("chain:");
 export { isGroupId };
 
-export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
-  const fwd = view.report.direction === "forward";
-  const seedAmount = view.report.seed_amount;
-  const byId = new Map(view.graph.nodes.map((n) => [n.id, n]));
-  const away = (e: GraphEdge) => (fwd ? e.target : e.source);
-  const toward = (e: GraphEdge) => (fwd ? e.source : e.target);
-  const share = (amount: number) => Number(shareBasisPoints(amount, seedAmount));
+export function buildDisplay(view: AnyTrace, o: DisplayOptions): Display {
+  const t = toTrace(view);
+  const fwd = t.direction === "forward";
+  const seedAmount = t.seedAmount;
+  const byId = new Map(t.graph.nodes.map((n) => [n.id, n]));
+  const away = (e: MEdge) => (fwd ? e.target : e.source);
+  const toward = (e: MEdge) => (fwd ? e.source : e.target);
+  const share = (equiv: bigint) => Number(shareBasisPoints(equiv, seedAmount));
 
   // 1. Hide small flows, then keep what is still connected to the seed.
-  const kept = view.graph.edges.filter((e) => share(e.amount) >= o.minShareBp || o.keepEdges.has(e.id));
+  const kept = t.graph.edges.filter((e) => share(e.equiv) >= o.minShareBp || o.keepEdges.has(e.id));
   const visible = new Set<string>();
   // Start points too: a trace of every output of a large batch has many small ones. Keep
   // those with a large enough flow or amount, and always at least the largest.
   const touched = new Set(kept.flatMap((e) => [e.source, e.target]));
-  const seeds = view.graph.nodes.filter((n) => n.seed).sort((a, b) => nodeAmount(b) - nodeAmount(a));
+  const seeds = t.graph.nodes.filter((n) => n.seed).sort((a, b) => desc(nodeEquiv(a), nodeEquiv(b)));
   const queue = seeds
-    .filter((n, i) => i === 0 || touched.has(n.id) || share(nodeAmount(n)) >= o.minShareBp || o.keep.has(n.id))
+    .filter((n, i) => i === 0 || touched.has(n.id) || share(nodeEquiv(n)) >= o.minShareBp || o.keep.has(n.id))
     .map((n) => n.id);
   queue.forEach((id) => visible.add(id));
   o.keep.forEach((id) => visible.add(id));
@@ -258,10 +291,10 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
   const edges = kept.filter((e) => visible.has(e.source) && visible.has(e.target));
   // Nodes no flow links to the start, whatever the threshold (should not happen; counted
   // apart so the notice never blames the slider for them).
-  const linked = new Set(view.graph.nodes.filter((n) => n.seed).map((n) => n.id));
+  const linked = new Set(t.graph.nodes.filter((n) => n.seed).map((n) => n.id));
   for (let grew = true; grew; ) {
     grew = false;
-    for (const e of view.graph.edges) {
+    for (const e of t.graph.edges) {
       if (linked.has(toward(e)) && !linked.has(away(e))) {
         linked.add(away(e));
         grew = true;
@@ -270,8 +303,8 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
   }
 
   // Children (away from the seed) and parents, ignoring self-transfers.
-  const children = new Map<string, GraphEdge[]>();
-  const parents = new Map<string, GraphEdge[]>();
+  const children = new Map<string, MEdge[]>();
+  const parents = new Map<string, MEdge[]>();
   for (const e of edges) {
     if (e.source === e.target) continue;
     (children.get(toward(e)) ?? children.set(toward(e), []).get(toward(e))!).push(e);
@@ -284,7 +317,7 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
   if (o.simplify) {
     // 2. Group leaf branches: same parent, same kind, many of them.
     for (const [parent, out] of children) {
-      const leaves = new Map<NodeStyleKey, GraphEdge[]>();
+      const leaves = new Map<NodeStyleKey, MEdge[]>();
       for (const e of out) {
         const c = away(e);
         const n = byId.get(c);
@@ -296,14 +329,18 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
         if (list.length <= GROUP_OVER) continue;
         const id = `group:${parent}:${key}`;
         if (o.expanded.has(id)) continue;
-        list.sort((a, b) => b.amount - a.amount);
+        list.sort((a, b) => desc(a.equiv, b.equiv));
         const members = list.slice(GROUP_KEEP);
+        const equiv = members.reduce((s, e) => s + e.equiv, 0n);
+        const amounts = groupByAsset(members.map((e) => ({ asset: e.asset, amount: e.amount })));
         groups.set(id, {
           id,
           kind: "group",
           members: members.map(away),
-          amount: members.reduce((s, e) => s + e.amount, 0),
-          amountOut: members.reduce((s, e) => s + e.amount, 0),
+          equiv,
+          equivOut: equiv,
+          amounts,
+          amountsOut: amounts,
           styleKey: key,
         });
         members.forEach((e) => nodeOf.set(away(e), id));
@@ -339,12 +376,16 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
       if (run.length < CHAIN_MIN) continue;
       const cid = `chain:${run[0]}`;
       if (o.expanded.has(cid)) continue;
+      const first = parents.get(run[0]!)![0]!;
+      const last = children.get(run[run.length - 1]!)![0]!;
       groups.set(cid, {
         id: cid,
         kind: "chain",
         members: run,
-        amount: parents.get(run[0]!)![0]!.amount,
-        amountOut: children.get(run[run.length - 1]!)![0]!.amount,
+        equiv: first.equiv,
+        equivOut: last.equiv,
+        amounts: [{ asset: first.asset, amount: first.amount }],
+        amountsOut: [{ asset: last.asset, amount: last.amount }],
         styleKey: "address",
       });
       run.forEach((m) => nodeOf.set(m, cid));
@@ -353,36 +394,40 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
 
   // 4. Emit nodes.
   const elements: ElementDefinition[] = [];
-  /** Traced amount moving on from each drawn node (forward: out of it; backward: into it). */
-  const onward = new Map<string, number>();
+  /** Traced value moving on from each drawn node (forward: out of it; backward: into it),
+   * as a seed equivalent and in its own asset. */
+  const onward = new Map<string, { equiv: bigint; amount: bigint; asset: MAsset | null }>();
   let shown = 0;
   for (const id of visible) {
     if (nodeOf.has(id)) continue;
     nodeOf.set(id, id);
     const n = byId.get(id)!;
     const styleKey = nodeStyleKey(n);
-    const b = basis(view, n);
+    const b = basis(t, n);
     // The traced transaction (all-outputs traces) stands for the whole traced amount,
     // including outputs too small to follow.
-    const amount = n.seed && n.kind === "transaction" ? seedAmount : nodeAmount(n);
-    if (!(n.seed && n.kind === "transaction")) onward.set(id, fwd ? n.amount_out : n.amount_in);
+    const whole = n.seed && n.kind === "transaction";
+    const equiv = whole ? seedAmount : nodeEquiv(n);
+    const amount = whole ? seedAmount : nodeAmount(n);
+    if (!whole)
+      onward.set(id, { equiv: fwd ? n.equivOut : n.equivIn, amount: fwd ? n.amountOut : n.amountIn, asset: n.asset });
     shown++;
+    const text = nodeAmountText(n, amount);
     elements.push({
       group: "nodes",
       data: {
         id,
         // Endpoints often share a name ("Likely service"): a short id tells them apart.
-        label: n.entity
-          ? `${clip(n.label)}\n${shortId(n.address ?? n.txid ?? id, 6, 4)}\n${formatBtcShort(amount)} BTC`
-          : `${clip(n.label)}\n${formatBtcShort(amount)} BTC`,
-        size: nodeSize(amount, seedAmount),
+        label: n.entity ? `${clip(n.label)}\n${shortId(n.address ?? n.txid ?? id, 6, 4)}\n${text}` : `${clip(n.label)}\n${text}`,
+        size: nodeSize(equiv, seedAmount),
         isLead: n.lead ? 1 : 0,
       },
       classes: [styleKey, n.lead ? "lead" : "", b].filter(Boolean).join(" "),
     });
   }
   for (const g of groups.values()) {
-    if (g.kind === "chain") onward.set(g.id, g.amount);
+    if (g.kind === "chain")
+      onward.set(g.id, { equiv: g.equiv, amount: g.amounts[0]?.amount ?? 0n, asset: g.amounts.length === 1 ? g.amounts[0]!.asset : null });
     const label =
       g.kind === "chain"
         ? `${g.members.length} addresses in a row`
@@ -391,8 +436,8 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
       group: "nodes",
       data: {
         id: g.id,
-        label: `${label}\n${formatBtcShort(g.amount)} BTC`,
-        size: nodeSize(g.amount, seedAmount),
+        label: `${label}\n${amountsLabel(g.amounts)}`,
+        size: nodeSize(g.equiv, seedAmount),
         isLead: 0,
       },
       classes: [g.styleKey, g.kind].join(" "),
@@ -402,19 +447,34 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
   // 5. Emit edges. Transfers between the same two drawn nodes (several transactions, or
   //    members of a group or chain) are drawn as one combined edge with their total.
   const edgeOf = new Map<string, string>();
-  const merged = new Map<string, { source: string; target: string; amount: number; members: GraphEdge[] }>();
+  interface Merged {
+    source: string;
+    target: string;
+    equiv: bigint;
+    amounts: { asset: MAsset; amount: bigint }[];
+    members: MEdge[];
+  }
+  const merged = new Map<string, Merged>();
   for (const e of edges) {
     const s = nodeOf.get(e.source)!;
-    const t = nodeOf.get(e.target)!;
-    if (s === t && isGroupId(s)) {
+    const tg = nodeOf.get(e.target)!;
+    if (s === tg && isGroupId(s)) {
       // Inside a chain: highlight maps to the chain node's incoming edge (set below).
       continue;
     }
-    const key = `${s}|${t}`;
-    const m = merged.get(key) ?? merged.set(key, { source: s, target: t, amount: 0, members: [] }).get(key)!;
+    const key = `${s}|${tg}`;
+    const m = merged.get(key) ?? merged.set(key, { source: s, target: tg, equiv: 0n, amounts: [], members: [] }).get(key)!;
     // An address paying itself again and again moves the same coins each time: the total
     // is the largest single move, not the sum.
-    m.amount = s === t ? Math.max(m.amount, e.amount) : m.amount + e.amount;
+    if (s === tg) {
+      if (e.equiv > m.equiv) {
+        m.equiv = e.equiv;
+        m.amounts = [{ asset: e.asset, amount: e.amount }];
+      }
+    } else {
+      m.equiv += e.equiv;
+      m.amounts = groupByAsset([...m.amounts, { asset: e.asset, amount: e.amount }]);
+    }
     m.members.push(e);
   }
   const busy = merged.size > BUSY_EDGES;
@@ -428,8 +488,9 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
     inDeg.set(m.target, (inDeg.get(m.target) ?? 0) + 1);
     outDeg.set(m.source, (outDeg.get(m.source) ?? 0) + 1);
   }
-  const labelOf = (m: { source: string; target: string; amount: number; members: unknown[] }) =>
-    formatBtcShort(m.amount) +
+  const unitOnLines = t.chain !== "bitcoin";
+  const labelOf = (m: Merged) =>
+    amountsLabel(m.amounts, unitOnLines) +
     (m.members.length > 1 ? (m.source === m.target ? `, to itself ${m.members.length} times` : ` (${m.members.length} tx)`) : "");
   // A fan's stubs are as long as its widest amount needs: the amount sits between the
   // node and the trunk, never over the node or across the trunk.
@@ -455,21 +516,22 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
       id,
       m.members.map((e) => e.id),
     );
-    const bp = share(m.amount);
+    const bp = share(m.equiv);
     const roles = new Set(m.members.map((e) => e.role.role));
     const peel = m.members.every((e) => e.peel);
     const loop = m.source === m.target;
     const minor = busy && bp < LABEL_MIN_BP;
     const fanIn = (inDeg.get(m.target) ?? 0) >= FAN && (outDeg.get(m.source) ?? 0) === 1;
     const fanOut = (outDeg.get(m.source) ?? 0) >= FAN && (inDeg.get(m.target) ?? 0) === 1;
-    const width = loop ? Math.min(edgeWidth(m.amount, seedAmount), 3) : edgeWidth(m.amount, seedAmount);
+    const width = loop ? Math.min(edgeWidth(m.equiv, seedAmount), 3) : edgeWidth(m.equiv, seedAmount);
+    const label = labelOf(m);
     elements.push({
       group: "edges",
       data: {
         id,
         source: m.source,
         target: m.target,
-        label: labelOf(m),
+        label,
         width,
         // Fans: where the comb turns, and where the amount sits on the stub.
         turn: fanIn ? fanTurn.get(`in:${m.target}`) : fanOut ? -(fanTurn.get(`out:${m.source}`) ?? MIN_TURN) : undefined,
@@ -479,13 +541,14 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
                 (sizeOf.get(fanIn ? m.source : m.target) ?? 30) / 2 +
                   STUB_GAP +
                   (fanOut ? ARROW_ROOM : 0) +
-                  labelWidth(labelOf(m)) / 2,
+                  labelWidth(label) / 2,
               )
             : undefined,
         // Keep the amount clear of the line and its arrow, however thick the line is.
         labelDy: -Math.round(6 + 1.6 * width),
         weight: 1 + Math.round(bp / 100),
-        amount: m.amount,
+        // For ordering only (largest flows are routed first): never shown.
+        amount: Number(m.equiv),
         count: m.members.length,
       },
       classes: [
@@ -504,18 +567,28 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
   }
   // Funds moving on from a node by flows not drawn (hidden by the slider): say how much on
   // the node, so value never silently disappears from the drawing.
-  const drawn = new Map<string, number>();
+  const drawn = new Map<string, { equiv: bigint; amount: bigint }>();
   for (const m of merged.values()) {
     if (m.source === m.target) continue;
     const at = fwd ? m.source : m.target;
-    drawn.set(at, (drawn.get(at) ?? 0) + m.amount);
+    const d = drawn.get(at) ?? { equiv: 0n, amount: 0n };
+    d.equiv += m.equiv;
+    d.amount += m.amounts.reduce((s, x) => s + x.amount, 0n);
+    drawn.set(at, d);
   }
-  const notable = Math.max(1, Math.floor(seedAmount / 200));
+  const notable = max(1n, seedAmount / 200n);
   for (const el of elements) {
     if (el.group !== "nodes") continue;
     const id = String(el.data.id);
-    const hidden = (onward.get(id) ?? 0) - (drawn.get(id) ?? 0);
-    if (hidden >= notable) el.data.label = `${el.data.label}\n+${formatBtcShort(hidden)} BTC hidden`;
+    const on = onward.get(id);
+    if (!on) continue;
+    const d = drawn.get(id) ?? { equiv: 0n, amount: 0n };
+    if (on.equiv - d.equiv < notable) continue;
+    // In the node's own asset when it has one (always for Bitcoin), else as an equivalent.
+    const text = on.asset
+      ? `${formatUnitsShort(on.amount - d.amount, on.asset.decimals)} ${on.asset.symbol}`
+      : `${formatUnitsShort(on.equiv - d.equiv, t.seedAsset.decimals)} ${t.seedAsset.symbol} equivalent`;
+    el.data.label = `${el.data.label}\n+${text} hidden`;
   }
 
   // Edges inside a chain highlight as the chain's incoming edge.
@@ -532,10 +605,10 @@ export function buildDisplay(view: TraceView, o: DisplayOptions): Display {
     edgeOf,
     edgeMembers,
     groups,
-    hidden: view.graph.nodes.filter((n) => !visible.has(n.id) && linked.has(n.id)).length,
-    unlinked: view.graph.nodes.filter((n) => !visible.has(n.id) && !linked.has(n.id)).length,
+    hidden: t.graph.nodes.filter((n) => !visible.has(n.id) && linked.has(n.id)).length,
+    unlinked: t.graph.nodes.filter((n) => !visible.has(n.id) && !linked.has(n.id)).length,
     shown,
-    total: view.graph.nodes.length,
+    total: t.graph.nodes.length,
   };
 }
 
@@ -556,10 +629,11 @@ export function displayPath(d: Display, path: { nodes: Set<string>; edges: Set<s
 
 /** Default display threshold for a trace: nothing hidden in small graphs; in large ones the
  * smallest step that keeps the simplified graph readable (the user can lower it). */
-export function defaultMinShareBp(view: TraceView): number {
-  if (view.graph.nodes.length <= LARGE_GRAPH_NODES) return 0;
+export function defaultMinShareBp(view: AnyTrace): number {
+  const t = toTrace(view);
+  if (t.graph.nodes.length <= LARGE_GRAPH_NODES) return 0;
   const drawn = (bp: number) =>
-    buildDisplay(view, { minShareBp: bp, simplify: true, expanded: new Set(), keep: new Set(), keepEdges: new Set() }).elements.filter(
+    buildDisplay(t, { minShareBp: bp, simplify: true, expanded: new Set(), keep: new Set(), keepEdges: new Set() }).elements.filter(
       (e) => e.group === "nodes",
     ).length;
   return DEFAULT_MIN_BP_STEPS.find((bp) => drawn(bp) <= READABLE_NODES) ?? DEFAULT_MIN_BP_STEPS.at(-1)!;
@@ -695,6 +769,8 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
       style: { label: "", "target-label": "data(label)", "target-text-offset": "data(stubOffset)" as never, "target-text-rotation": "none" },
     },
     { selector: "edge.change", style: { "line-style": "dashed", "line-dash-pattern": [7, 4] } },
+    // Value exchanged into another asset (into and out of a swap node): dotted.
+    { selector: "edge.swap", style: { "line-style": "dashed", "line-dash-pattern": [2, 3] } },
     { selector: "edge.flat", style: { "text-rotation": "none" } },
     // Self-transfers loop over the top: arrows arrive from the left, labels sit below.
     { selector: "edge.loop", style: { label: "", "loop-direction": "0deg", "loop-sweep": "-50deg", "text-margin-y": -14 } },
@@ -736,16 +812,17 @@ export function graphStyle(p: Palette): StylesheetJsonBlock[] {
  * The main route from the start to a report node (largest transfer at each step), as report
  * node and edge ids: what has to be drawn to show that node in context.
  */
-export function routeToNode(view: TraceView, id: string): { nodes: Set<string>; edges: Set<string> } {
-  const fwd = view.report.direction === "forward";
-  const byId = new Map(view.graph.nodes.map((n) => [n.id, n]));
+export function routeToNode(view: AnyTrace, id: string): { nodes: Set<string>; edges: Set<string> } {
+  const t = toTrace(view);
+  const fwd = t.direction === "forward";
+  const byId = new Map(t.graph.nodes.map((n) => [n.id, n]));
   const nodes = new Set([id]);
   const edges = new Set<string>();
   let cur = id;
   for (let i = 0; i < 500 && !byId.get(cur)?.seed; i++) {
-    let best: GraphEdge | undefined;
-    for (const e of view.graph.edges)
-      if (e.source !== e.target && (fwd ? e.target : e.source) === cur && (!best || e.amount > best.amount)) best = e;
+    let best: MEdge | undefined;
+    for (const e of t.graph.edges)
+      if (e.source !== e.target && (fwd ? e.target : e.source) === cur && (!best || e.equiv > best.equiv)) best = e;
     if (!best) break;
     edges.add(best.id);
     const prev = fwd ? best.source : best.target;
@@ -757,10 +834,10 @@ export function routeToNode(view: TraceView, id: string): { nodes: Set<string>; 
 }
 
 /** Report nodes matching a search (address, transaction id, name), best match first. */
-export function findNodes(view: TraceView, query: string): GraphNode[] {
+export function findNodes(view: AnyTrace, query: string): MNode[] {
   const q = query.trim().toLowerCase();
   if (q.length < 4) return [];
-  const score = (n: GraphNode) => {
+  const score = (n: MNode) => {
     const ids = [n.address, n.txid].filter(Boolean).map((s) => s!.toLowerCase());
     if (ids.includes(q)) return 3;
     if (ids.some((s) => s.startsWith(q) || s.endsWith(q))) return 2;
@@ -768,9 +845,9 @@ export function findNodes(view: TraceView, query: string): GraphNode[] {
       return 1;
     return 0;
   };
-  return view.graph.nodes
-    .map((n) => ({ n, s: score(n) }))
+  return toTrace(view)
+    .graph.nodes.map((n) => ({ n, s: score(n) }))
     .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s || Math.max(b.n.amount_in, b.n.amount_out) - Math.max(a.n.amount_in, a.n.amount_out))
+    .sort((a, b) => b.s - a.s || desc(max(a.n.equivIn, a.n.equivOut), max(b.n.equivIn, b.n.equivOut)))
     .map((x) => x.n);
 }

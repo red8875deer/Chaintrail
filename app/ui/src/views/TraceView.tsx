@@ -9,6 +9,7 @@ import { type GraphControls, GraphCanvas, type Selection } from "../components/G
 import { LeadsPanel } from "../components/LeadsPanel";
 import { Legend } from "../components/Legend";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
+import { toTrace } from "../lib/model";
 import { extractId, formatBtc, formatElapsed, formatInt, looksLikeAddress, parseBtc, shortSeed } from "../lib/format";
 import {
   buildDisplay,
@@ -820,7 +821,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                 {detailsFull ? "Show the list of leads again" : "Details at full height"}
               </button>
               <DetailsPanel
-                view={view}
+                trace={toTrace(view)}
                 display={display}
                 onExpand={expand}
                 selection={selection}
@@ -847,7 +848,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
                   </div>
                 )}
                 <LeadsPanel
-                  view={view}
+                  trace={toTrace(view)}
                   selectedLead={selectedLead}
                   onSelectLead={selectLead}
                   onGoToStart={goToStart}
