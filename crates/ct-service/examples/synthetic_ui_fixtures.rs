@@ -643,6 +643,7 @@ fn trace_req(chain: Chain, hash: String, to: &Address, token: &Asset) -> Account
         share_units: None,
         mixed_in: None,
         continued_from: None,
+        as_of_height: None,
     }
 }
 

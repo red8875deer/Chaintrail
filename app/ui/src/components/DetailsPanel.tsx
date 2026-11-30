@@ -76,7 +76,7 @@ type Next = { route: Route; label: string; caution?: string };
 /** Where to continue the trace from a node. The new trace follows only the share of the
  * funds this trace followed there (not the whole output or transfer) and keeps any earlier
  * mixing, so its amounts stay comparable with this one. */
-function nextTrace(t: Trace, node: MNode, lead: MLead | undefined): Next | null {
+export function nextTrace(t: Trace, node: MNode, lead: MLead | undefined): Next | null {
   return t.source.kind === "bitcoin" ? nextBitcoin(t, node, lead) : nextAccount(t, node, lead);
 }
 
@@ -219,22 +219,28 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
   const again = forward ? "Trace onward from here" : "Trace further back";
   const trail = continuationTrail(r);
   const rule = t.rule === "pro_rata" ? undefined : t.rule;
-  const seed = (hash: string, to: string, token: string | null, share: bigint, mixed: string | null, direction = t.direction): Route => ({
-    page: "atrace",
-    chain,
-    params: {
-      chain,
-      hash,
-      to,
-      token: token ?? undefined,
-      direction,
-      rule,
-      share: share > 0n ? share.toString() : undefined,
-      mixed: mixed ?? undefined,
-      from: trail,
-      run: true,
-    },
-  });
+  // A continuation always carries its share: without one the new trace would follow the
+  // whole transfer, more than this trace followed there. Nothing traced: nothing to continue.
+  const seed = (hash: string, to: string, token: string | null, share: bigint, mixed: string | null, direction = t.direction): Route | null =>
+    share > 0n
+      ? {
+          page: "atrace",
+          chain,
+          params: {
+            chain,
+            hash,
+            to,
+            token: token ?? undefined,
+            direction,
+            rule,
+            share: share.toString(),
+            mixed: mixed ?? undefined,
+            from: trail,
+            run: true,
+          },
+        }
+      : null;
+  const next = (n: Omit<Next, "route"> & { route: Route | null }): Next | null => (n.route ? { ...n, route: n.route } : null);
   if (node.kind === "swap" || !node.address || !node.asset) return null;
   const a = node.asset;
   const same = (f: { asset: { contract: string | null } }) => assetKey(f.asset) === assetKey(a);
@@ -248,23 +254,23 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
         const flows = t.flows.filter((f) => f.txid === lead.txid && f.to === node.address && same(f));
         const traced = flows.reduce((s, f) => s + f.amount, 0n);
         const share = traced > 0n && traced < lead.amount ? traced : lead.amount;
-        return {
+        return next({
           label: again,
           caution:
             traced > 0n && traced < lead.amount
               ? `Continues from transaction ${shortId(lead.txid)} only (the first route here); other transfers into this address would be separate traces.`
               : undefined,
           route: seed(lead.txid, node.address, a.contract, share, lead.mixed_in ?? flows.find((f) => f.mixed_in)?.mixed_in ?? null),
-        };
+        });
       }
       // Backward: the transfer this address made on the way (to `via`), traced further back.
       if (!lead.via) return null;
       const flows = t.flows.filter((f) => f.txid === lead.txid && f.from === node.address && f.to === lead.via && same(f));
       const traced = flows.reduce((s, f) => s + f.amount, 0n);
-      return {
+      return next({
         label: again,
         route: seed(lead.txid, lead.via, a.contract, traced > 0n ? traced : lead.amount, lead.mixed_in),
-      };
+      });
     }
     if (k === "endpoint") {
       if (!forward) return null;
@@ -273,7 +279,7 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
       const [txid, share] = [...deposits].sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0))[0] ?? [];
       if (!txid || !share) return null;
       const others = deposits.size - 1;
-      return {
+      return next({
         label: "Trace onward through this service",
         caution:
           (lead.category === "sanctioned"
@@ -284,7 +290,7 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
             ? ` This follows the largest deposit (transaction ${shortId(txid)}); the ${others} other${others === 1 ? "" : "s"} would be separate traces.`
             : ""),
         route: seed(txid, node.address, a.contract, share, t.flows.find((f) => f.txid === txid && f.to === node.address && f.mixed_in)?.mixed_in ?? null, "forward"),
-      };
+      });
     }
   }
   // An address on the way: the largest transfer into it (forward) or out of it (backward).
@@ -302,12 +308,12 @@ function nextAccount(t: Trace, node: MNode, lead: MLead | undefined): Next | nul
     // What that transaction paid this address in this asset (a swap's payout too).
     const flows = t.flows.filter((f) => f.txid === edge.txid && f.to === node.address && same(f));
     const share = flows.reduce((s, f) => s + f.amount, 0n) || edge.amount;
-    return { label: again, caution, route: seed(edge.txid, node.address, a.contract, share, edge.mixed_in) };
+    return next({ label: again, caution, route: seed(edge.txid, node.address, a.contract, share, edge.mixed_in) });
   }
   // Backward: the transfer this address made (to a swap contract too), traced further back.
   const to = edge.to;
   if (!to) return null;
-  return { label: again, caution, route: seed(edge.txid, to, a.contract, edge.amount, edge.mixed_in) };
+  return next({ label: again, caution, route: seed(edge.txid, to, a.contract, edge.amount, edge.mixed_in) });
 }
 
 function GroupDetails({

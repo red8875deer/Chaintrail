@@ -23,6 +23,8 @@ export interface FormState {
   share?: string;
   mixed?: string;
   from?: string;
+  /** Trace as the chain stood at this block (a saved trace re-run at its recorded tip). */
+  asOf?: number;
   /** Limits came with a link: a new transaction starts from the defaults again. */
   linkLimits?: boolean;
 }
@@ -50,6 +52,7 @@ export function fromParams(p: AccountTraceParams | null): FormState {
     share: p?.share,
     mixed: p?.mixed,
     from: p?.from,
+    asOf: p?.asOf,
     linkLimits:
       p !== null &&
       ((p.maxHops ?? DEFAULT_MAX_HOPS) !== DEFAULT_MAX_HOPS ||
@@ -127,6 +130,7 @@ export function toAccountRequest(chain: AccountChain, f: FormState, decimals: nu
     share_units: f.share ?? null,
     mixed_in: f.mixed ?? null,
     continued_from: f.from ?? null,
+    as_of_height: f.asOf ?? null,
   };
 }
 

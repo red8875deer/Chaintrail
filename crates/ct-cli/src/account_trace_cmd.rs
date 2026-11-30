@@ -28,6 +28,8 @@ pub struct AccountTraceArgs {
     pub no_address_checks: bool,
     /// Save every fetched response here, for offline replay (golden tests, bug reports).
     pub record: Option<std::path::PathBuf>,
+    /// Trace as the chain stood at this block (later movements ignored).
+    pub as_of: Option<u64>,
 }
 
 pub fn parse_rule(s: &str) -> Result<AllocationRule> {
@@ -43,7 +45,7 @@ pub fn parse_rule(s: &str) -> Result<AllocationRule> {
 
 /// A decimal amount ("12.5") in base units with `decimals`, exactly (no floating point).
 pub fn parse_units(s: &str, decimals: u8) -> Result<u128> {
-    let t = s.trim().replace(',', ".");
+    let t = decimal_point(s, decimals)?;
     let (int, frac) = t.split_once('.').unwrap_or((&t, ""));
     if int.is_empty() && frac.is_empty()
         || !int.bytes().all(|b| b.is_ascii_digit())
@@ -62,6 +64,43 @@ pub fn parse_units(s: &str, decimals: u8) -> Result<u128> {
     digits
         .parse::<u128>()
         .map_err(|_| anyhow::anyhow!("amount too large: {s}"))
+}
+
+/// The amount with a point for decimals and no separators, read as the app's forms read it
+/// (`app/ui/src/lib/format.ts`, `parseUnits`): commas are thousands separators in groups of
+/// three ("1,000", "12,345.5"), or a decimal comma when there is no point and at most
+/// `decimals` digits follow ("0,5"). Anything else with a comma is ambiguous and refused.
+pub fn decimal_point(s: &str, decimals: u8) -> Result<String> {
+    let t: String = s.trim().chars().filter(|c| !c.is_whitespace()).collect();
+    if !t.contains(',') {
+        return Ok(t);
+    }
+    let (int, rest) = match t.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (t.as_str(), None),
+    };
+    let groups: Vec<&str> = int.split(',').collect();
+    let thousands = groups.len() > 1
+        && groups[0].len() <= 3
+        && groups[0].starts_with(|c: char| ('1'..='9').contains(&c))
+        && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+        && groups[1..].iter().all(|g| g.len() == 3);
+    if thousands {
+        return Ok(match rest {
+            Some(f) => format!("{}.{f}", groups.concat()),
+            None => groups.concat(),
+        });
+    }
+    if rest.is_none()
+        && decimals > 0
+        && groups.len() == 2
+        && !groups[0].is_empty()
+        && (1..=decimals as usize).contains(&groups[1].len())
+        && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Ok(format!("{}.{}", groups[0], groups[1]));
+    }
+    bail!("{s}: write the amount with a point for decimals (e.g. 1000 or 1.5)")
 }
 
 fn units(a: &Asset, v: u128) -> String {
@@ -124,6 +163,7 @@ pub async fn account_trace(
         min_amount,
         rule: parse_rule(&args.rule)?,
         check_addresses: !args.no_address_checks,
+        as_of_height: args.as_of,
         ..Default::default()
     };
     let show_progress = std::io::stderr().is_terminal();
@@ -253,6 +293,12 @@ fn render(r: &AccountTraceReport, source: &str) -> Result<String> {
         r.config.max_history,
         units(&r.seed_asset, r.min_amount)
     )?;
+    if let Some(h) = r.config.as_of_height {
+        writeln!(
+            out,
+            "As of     block {h}: later transactions are ignored (address activity is today's)"
+        )?;
+    }
     writeln!(
         out,
         "Work      {} address histories, {} requests, {} address checks via {source}",
@@ -376,6 +422,16 @@ mod tests {
         assert_eq!(parse_units("0,000001", 6).unwrap(), 1);
         assert!(parse_units("0.0000001", 6).is_err());
         assert!(parse_units("1e3", 6).is_err());
+        // Commas as the app's forms read them: thousands in groups of three, or a decimal
+        // comma; anything else is refused, never guessed.
+        assert_eq!(parse_units("1,000", 6).unwrap(), 1_000_000_000);
+        assert_eq!(parse_units("1,000.5", 6).unwrap(), 1_000_500_000);
+        assert_eq!(parse_units("1,000,000", 0).unwrap(), 1_000_000);
+        assert_eq!(parse_units("1,5", 6).unwrap(), 1_500_000);
+        assert_eq!(parse_units("1,0000", 6).unwrap(), 1_000_000);
+        assert!(parse_units("1,,0", 6).is_err());
+        assert!(parse_units("1,5.5", 6).is_err());
+        assert!(parse_units("0,5", 0).is_err());
         assert!(parse_units("", 6).is_err());
     }
 
@@ -420,6 +476,7 @@ mod tests {
             rule: "pro-rata".into(),
             no_address_checks: false,
             record: None,
+            as_of: None,
         };
         let text = account_trace(&p, &NoLabels, args, false).await.unwrap();
         assert!(text.contains("Amount    5 TOK"), "{text}");

@@ -1,7 +1,8 @@
 //! [`CachedBitcoin`]: a caching wrapper around any [`BitcoinProvider`].
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ct_core::{Address, AddressSummary, OutputSpend, UtxoTx};
@@ -9,7 +10,17 @@ use ct_providers::bitcoin::normalize_txid;
 use ct_providers::{BitcoinProvider, Result};
 
 use crate::error::StoreError;
-use crate::store::Store;
+use crate::store::{Cached, Finality, Store};
+
+/// Blocks behind the tip after which Bitcoin data is treated as final. Six confirmations is
+/// the usual standard; no reorganisation deeper than that has happened on Bitcoin since the
+/// 2013 fork.
+pub const BITCOIN_SAFE_DEPTH: u64 = 6;
+/// A row written before the cache recorded finality is final if it was fetched this long
+/// after the newest block it refers to: by then that block was over a hundred blocks deep.
+pub const SETTLED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a fetched tip height is reused for finality decisions.
+const TIP_REUSE: Duration = Duration::from_secs(30);
 
 /// How long volatile data may be served from the cache.
 #[derive(Debug, Clone)]
@@ -43,26 +54,28 @@ pub struct CacheStats {
 /// A [`BitcoinProvider`] that answers from the local [`Store`] when it can and otherwise
 /// asks `inner`, saving what it fetched.
 ///
-/// Confirmed blockchain data never changes, so it is kept forever. Anything that can still
-/// change expires after [`CachePolicy::volatile_ttl`]. Per method:
+/// Data at least [`BITCOIN_SAFE_DEPTH`] blocks below the tip when it was fetched is final and
+/// kept forever; data nearer the tip can still be reorganised away and expires after
+/// [`CachePolicy::volatile_ttl`]. A row written before the cache recorded this is final if it
+/// was fetched at least [`SETTLED_AFTER`] after the blocks it refers to. Per method:
 ///
-/// - **`tx`**: served from the cache if present. A fetched tx is cached (forever) only if it
-///   is confirmed (`block.is_some()`); unconfirmed txs are never cached.
-/// - **`outspends`**: always cached, with its fetch time. The row is *final* (served forever)
-///   if it has one entry per output of the cached tx with the same txid and every output is
-///   spent by a confirmed tx or is unspent and unspendable (OP_RETURN). If that tx is not
-///   cached, the row is not final. Rows that are not final expire after `volatile_ttl`. A
-///   fetched list whose length does not match the cached tx is a bad response: an error,
-///   never cached.
+/// - **`tx`**: a confirmed tx is cached, final once deep; unconfirmed txs are never cached.
+/// - **`outspends`**: always cached, with its fetch time. The row is *final* if it has one
+///   entry per output of the cached tx with the same txid and every output is spent by a
+///   confirmed tx at least the safe depth deep, or is unspent and unspendable (OP_RETURN).
+///   If that tx is not cached, the row is not final. Rows that are not final expire after
+///   `volatile_ttl`. A fetched list whose length does not match the cached tx is a bad
+///   response: an error, never cached.
 /// - **`address_activity`**: an address summary used only for its counts; cached for
 ///   `activity_ttl` (counts only grow).
 /// - **`address_summary`**: cached for `volatile_ttl`.
 /// - **`address_txs`**: the newest page (`after_txid = None`) is cached for `volatile_ttl`;
-///   older pages (`Some(after_txid)`) cover settled history and are cached forever. A page
-///   is stored as its list of txids, with each tx in the tx table. It is only cached when
+///   an older page (`Some(after_txid)`) is final once every tx on it is deep. A page is
+///   stored as its list of txids, with each tx in the tx table. It is only cached when
 ///   every tx on it is confirmed, and it counts as a miss if any of its txs is missing from
 ///   the tx table.
-/// - **`tip_height`**: never cached.
+/// - **`tip_height`**: never cached; the latest answer is reused for 30 s to decide depth.
+///   When the tip cannot be fetched nothing is cached as final.
 ///
 /// Txids are normalised with [`normalize_txid`] before being used as keys; addresses use
 /// [`Address::as_str`].
@@ -70,15 +83,13 @@ pub struct CacheStats {
 /// The cache never makes a request fail: a database error or an undecodable row is logged
 /// with `tracing::warn!` and treated as a miss, and a failed write is logged and the fetched
 /// data returned anyway. Errors from `inner` are returned unchanged and never cached.
-///
-/// Chain reorganisations are not handled: a tx cached with one confirmation keeps its
-/// block reference even if that block is later orphaned.
 pub struct CachedBitcoin<P> {
     inner: P,
     store: Store,
     policy: CachePolicy,
     hits: AtomicU64,
     misses: AtomicU64,
+    tip: Mutex<Option<(Instant, u64)>>,
 }
 
 impl<P: BitcoinProvider> CachedBitcoin<P> {
@@ -89,7 +100,39 @@ impl<P: BitcoinProvider> CachedBitcoin<P> {
             policy,
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            tip: Mutex::new(None),
         }
+    }
+
+    /// The tip height for depth decisions (`None` when it cannot be fetched).
+    async fn known_tip(&self) -> Option<u64> {
+        let remembered = self.tip.lock().ok().and_then(|g| *g);
+        if let Some((_, tip)) = remembered.filter(|(at, _)| at.elapsed() < TIP_REUSE) {
+            return Some(tip);
+        }
+        match self.inner.tip_height().await {
+            Ok(tip) => {
+                self.remember_tip(tip);
+                Some(tip)
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "tip height unavailable; nothing cached as final");
+                None
+            }
+        }
+    }
+
+    fn remember_tip(&self, tip: u64) {
+        if let Ok(mut guard) = self.tip.lock() {
+            *guard = Some((Instant::now(), tip));
+        }
+    }
+
+    /// Whether data of block `height` is deep enough to be final.
+    async fn is_deep(&self, height: u64) -> bool {
+        self.known_tip()
+            .await
+            .is_some_and(|tip| height.saturating_add(BITCOIN_SAFE_DEPTH) <= tip)
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -133,9 +176,11 @@ fn spent_and_confirmed(s: &OutputSpend) -> bool {
     s.spent && s.block.is_some()
 }
 
-/// Whether an outspends list can never change (see [`CachedBitcoin`]). It must have one
-/// entry per output of the cached tx: a short or empty list (a bad response) is never final.
-fn outspends_final(spends: &[OutputSpend], tx: Option<&UtxoTx>) -> bool {
+/// Whether an outspends list is complete and settled apart from depth: one entry per output
+/// of the cached tx (a short or empty list is a bad response, never final), every output
+/// spent by a confirmed tx or unspent and unspendable. Final once its newest spending block
+/// ([`newest_spend_block`]) is deep (see [`CachedBitcoin`]).
+fn outspends_settled(spends: &[OutputSpend], tx: Option<&UtxoTx>) -> bool {
     let Some(tx) = tx else {
         return false;
     };
@@ -144,6 +189,45 @@ fn outspends_final(spends: &[OutputSpend], tx: Option<&UtxoTx>) -> bool {
             .iter()
             .zip(&tx.outputs)
             .all(|(s, out)| spent_and_confirmed(s) || (!s.spent && !out.script_type.is_spendable()))
+}
+
+/// The newest block a spend list refers to: (height, time). `None` when nothing is spent.
+fn newest_spend_block(spends: &[OutputSpend]) -> Option<(u64, u64)> {
+    spends
+        .iter()
+        .filter_map(|s| s.block.as_ref())
+        .map(|b| (b.height, b.time))
+        .max()
+}
+
+/// Whether a row written before finality was recorded was fetched at least
+/// [`SETTLED_AFTER`] after `block_time` (its newest block): final then (see
+/// [`CachedBitcoin`]).
+fn settled_by_age<T>(row: &Cached<T>, block_time: u64) -> bool {
+    let after_ms = i64::try_from(
+        block_time
+            .saturating_mul(1000)
+            .saturating_add(SETTLED_AFTER.as_millis() as u64),
+    )
+    .unwrap_or(i64::MAX);
+    row.fetched_at >= after_ms
+}
+
+/// Whether a cached row may be served: final, still fresh, or written before finality was
+/// recorded and fetched long after `newest_block_time`.
+fn servable<T>(
+    row: &Cached<T>,
+    f: Finality,
+    ttl: Duration,
+    newest_block_time: Option<u64>,
+) -> bool {
+    match f {
+        Finality::Final => true,
+        Finality::NearTip => row.is_fresh(ttl),
+        Finality::Unknown => {
+            row.is_fresh(ttl) || newest_block_time.is_some_and(|t| settled_by_age(row, t))
+        }
+    }
 }
 
 /// A cached tx from before witness scripts were stored: it has a P2WSH input without one.
@@ -160,6 +244,18 @@ fn cacheable(tx: &UtxoTx) -> Option<(String, UtxoTx)> {
     Some((txid, tx.clone()))
 }
 
+/// Read a cached tx for serving: `None` if missing, not servable, or (rows saved before
+/// witness scripts were kept) a P2WSH input lacks its witness script.
+fn servable_tx(store: &Store, txid: &str, ttl: Duration) -> Result<Option<UtxoTx>, StoreError> {
+    Ok(store
+        .get_tx(txid)?
+        .filter(|(row, f)| {
+            let block_time = row.value.block.as_ref().map(|b| b.time);
+            servable(row, *f, ttl, block_time) && !missing_witness(&row.value)
+        })
+        .map(|(row, _)| row.value))
+}
+
 #[async_trait]
 impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
     fn name(&self) -> &str {
@@ -167,7 +263,9 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
     }
 
     async fn tip_height(&self) -> Result<u64> {
-        self.inner.tip_height().await
+        let tip = self.inner.tip_height().await?;
+        self.remember_tip(tip);
+        Ok(tip)
     }
 
     async fn address_summary(&self, address: &Address) -> Result<AddressSummary> {
@@ -226,23 +324,31 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
         let key = address.as_str().to_owned();
         let after_key = after.clone().unwrap_or_default();
 
+        let volatile = self.policy.volatile_ttl;
         let (k, a) = (key.clone(), after_key.clone());
         let cached = self
             .lookup("address_txs", move |store| {
-                let Some(page) = store.get_address_page(&k, &a)? else {
+                let Some((page, f)) = store.get_address_page(&k, &a)? else {
                     return Ok(None);
                 };
-                if ttl.is_some_and(|ttl| !page.is_fresh(ttl)) {
+                // The newest page can always gain transactions: only served while fresh.
+                if ttl.is_some() && !page.is_fresh(volatile) {
                     return Ok(None);
                 }
                 let mut txs = Vec::with_capacity(page.value.len());
                 for txid in &page.value {
                     match store.get_tx(txid)? {
-                        Some(tx) => txs.push(tx),
+                        Some((row, _)) => txs.push(row.value),
                         None => return Ok(None),
                     }
                 }
-                Ok(Some(txs))
+                // An older page: final once every tx on it was deep when it was fetched.
+                let newest = txs
+                    .iter()
+                    .filter_map(|t| t.block.as_ref())
+                    .map(|b| b.time)
+                    .max();
+                Ok(servable(&page, f, volatile, newest).then_some(txs))
             })
             .await;
         if let Some(txs) = cached {
@@ -252,8 +358,15 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
         let txs = self.inner.address_txs(address, after.as_deref()).await?;
         match txs.iter().map(cacheable).collect::<Option<Vec<_>>>() {
             Some(entries) => {
+                let mut rows = Vec::with_capacity(entries.len());
+                for (id, tx) in entries {
+                    let height = tx.block.as_ref().map_or(u64::MAX, |b| b.height);
+                    let f = Finality::of(self.is_deep(height).await);
+                    rows.push((id, tx, f));
+                }
+                let all_final = !rows.is_empty() && rows.iter().all(|r| r.2 == Finality::Final);
                 self.save("address_txs", move |store| {
-                    store.put_address_page(&key, &after_key, &entries)
+                    store.put_address_page(&key, &after_key, &rows, Finality::of(all_final))
                 })
                 .await;
             }
@@ -268,12 +381,9 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
     async fn tx(&self, txid: &str) -> Result<UtxoTx> {
         let txid = normalize_txid(txid)?;
         let k = txid.clone();
-        // Rows saved before witness scripts were kept lack them: such a row with a P2WSH
-        // input is fetched again (Lightning channel closes are recognised from them).
+        let ttl = self.policy.volatile_ttl;
         if let Some(tx) = self
-            .lookup("tx", move |store| {
-                Ok(store.get_tx(&k)?.filter(|t| !missing_witness(t)))
-            })
+            .lookup("tx", move |store| servable_tx(store, &k, ttl))
             .await
         {
             return Ok(tx);
@@ -281,7 +391,10 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
 
         let tx = self.inner.tx(&txid).await?;
         if let Some((key, t)) = cacheable(&tx) {
-            self.save("tx", move |store| store.put_tx(&key, &t)).await;
+            let height = t.block.as_ref().map_or(u64::MAX, |b| b.height);
+            let f = Finality::of(self.is_deep(height).await);
+            self.save("tx", move |store| store.put_tx(&key, &t, f))
+                .await;
         }
         Ok(tx)
     }
@@ -292,14 +405,20 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
         let k = txid.clone();
         let cached = self
             .lookup("outspends", move |store| {
-                let Some(row) = store.get_outspends(&k)? else {
+                let Some((row, f)) = store.get_outspends(&k)? else {
                     return Ok(None);
                 };
-                if row.is_fresh(ttl) {
-                    return Ok(Some(row.value));
+                if f != Finality::Unknown {
+                    return Ok(servable(&row, f, ttl, None).then_some(row.value));
                 }
-                let tx = store.get_tx(&k)?;
-                Ok(outspends_final(&row.value, tx.as_ref()).then_some(row.value))
+                // Written before finality was recorded: final if complete and settled.
+                let tx = store.get_tx(&k)?.map(|(r, _)| r.value);
+                let newest = newest_spend_block(&row.value)
+                    .map(|(_, time)| time)
+                    .or_else(|| tx.as_ref().and_then(|t| t.block.as_ref()).map(|b| b.time));
+                let settled = outspends_settled(&row.value, tx.as_ref())
+                    && newest.is_some_and(|t| settled_by_age(&row, t));
+                Ok((row.is_fresh(ttl) || settled).then_some(row.value))
             })
             .await;
         if let Some(spends) = cached {
@@ -311,7 +430,11 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
         // and keep it out of the cache.
         let k = txid.clone();
         // A plain read: not a cache lookup of its own (it does not count as a hit or miss).
-        if let Ok(Some(tx)) = self.store.run(move |store| store.get_tx(&k)).await
+        let tx = match self.store.run(move |store| store.get_tx(&k)).await {
+            Ok(row) => row.map(|(r, _)| r.value),
+            Err(_) => None,
+        };
+        if let Some(tx) = &tx
             && tx.outputs.len() != spends.len()
         {
             return Err(ct_providers::ProviderError::BadResponse {
@@ -323,8 +446,18 @@ impl<P: BitcoinProvider> BitcoinProvider for CachedBitcoin<P> {
                 ),
             });
         }
+        let deep = outspends_settled(&spends, tx.as_ref())
+            && match newest_spend_block(&spends) {
+                Some((height, _)) => self.is_deep(height).await,
+                // Nothing spent (only unspendable outputs): final once the tx itself is deep.
+                None => match tx.as_ref().and_then(|t| t.block.as_ref()) {
+                    Some(b) => self.is_deep(b.height).await,
+                    None => false,
+                },
+            };
         let s = spends.clone();
-        self.save("outspends", move |store| store.put_outspends(&txid, &s))
+        let f = Finality::of(deep);
+        self.save("outspends", move |store| store.put_outspends(&txid, &s, f))
             .await;
         Ok(spends)
     }

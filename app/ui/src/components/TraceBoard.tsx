@@ -3,12 +3,14 @@
 // Ethereum/Tron) own the form and the running trace; they hand a finished trace here as the
 // model (lib/model.ts).
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { exportCsv, exportJson, exportPng, partialNotes } from "../lib/export";
 import { buildDisplay, defaultMinShareBp, displayPath, findNodes, isGroupId, leadPath, leadSpine, nodeForLead, routeToNode } from "../lib/graph";
 import { formatInt } from "../lib/format";
 import type { Trace } from "../lib/model";
+import type { TraceContext } from "../lib/report";
 import { ErrorBox } from "./bits";
+import { CaseContext } from "./CaseNotes";
 import { DetailsPanel } from "./DetailsPanel";
 import { type GraphControls, GraphCanvas, type Selection } from "./GraphCanvas";
 import { LeadsPanel } from "./LeadsPanel";
@@ -57,6 +59,8 @@ export function TraceBoard(props: {
   save?: Saveable | null;
   /** Shown above the leads (a saved trace's record, say). */
   header?: ReactNode;
+  /** For the PDF report: the saved trace's case title, note and when it was saved. */
+  report?: TraceContext;
 }) {
   const { trace, running } = props;
   // A new trace starts its board afresh (selection, slider, groups), from `restore` if any.
@@ -83,6 +87,7 @@ function Board({
   onLowerMinimum,
   save,
   header,
+  report,
 }: {
   trace: Trace;
   error: unknown;
@@ -90,7 +95,11 @@ function Board({
   onLowerMinimum?: () => void;
   save?: Saveable | null;
   header?: ReactNode;
+  report?: TraceContext;
 }) {
+  // The case open on this page: its notes on addresses and transactions this trace shows go
+  // into the PDF report (and, for a saved trace, the case notes).
+  const caseCtx = useContext(CaseContext);
   const initial = useMemo(() => {
     if (restore)
       return {
@@ -455,6 +464,25 @@ function Board({
             </button>
             <button type="button" className="btn" onClick={() => exporting(exportCsv(trace))}>
               Save leads (CSV)
+            </button>
+            <button
+              type="button"
+              className="btn"
+              title="A report to read and file: what was traced, what it was made with, every lead with its basis and path, and your notes"
+              onClick={() =>
+                exporting(
+                  (async () => {
+                    const { exportTracePdf } = await import("../lib/pdfExport");
+                    return exportTracePdf(trace, {
+                      ...report,
+                      caseNotes: report?.caseTitle ? caseCtx?.file.notes : undefined,
+                      annotations: caseCtx?.file.annotations ?? [],
+                    });
+                  })(),
+                )
+              }
+            >
+              Save report (PDF)
             </button>
             <button
               type="button"

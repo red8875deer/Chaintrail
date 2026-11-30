@@ -36,7 +36,9 @@ next session can continue without re-deriving context.
 - `app/ui` – React + TS + Cytoscape UI; `src/api/types.ts` mirrors `views.rs` (change both together);
   `fixtures/` are real responses for mock mode and tests, except `synthetic-*.json` (Ethereum/Tron, made
   by `crates/ct-service/examples/synthetic_ui_fixtures.rs` until real recordings replace them);
-  `lib/model.ts` turns Bitcoin and account traces into one model for graph, leads, details and exports
+  `lib/model.ts` turns Bitcoin and account traces into one model for graph, leads, details and exports;
+  PDF reports (ADR-0014): `lib/report.ts` says what is in them, `lib/pdf.ts` lays them out (pdf-lib, fonts
+  bundled by `lib/fonts.ts`), `lib/pdfExport.ts` saves them
 - `app/src-tauri` – Tauri 2 shell (own Cargo workspace; MPL deps allowed here only, ADR-0009)
 
 ## Commands
@@ -61,7 +63,8 @@ cargo run -p ct-cli -- labels lookup <addr> | labels packs | labels add ... | la
 cargo run -p ct-service --example synthetic_ui_fixtures -- app/ui/fixtures   # synthetic Ethereum/Tron UI fixtures
 cargo run -p ct-cli -- serve --port 7979 --token devtoken   # API + built UI for browser testing
 (cd app/ui && npm ci && npm run licences && npm test && npm run build)
-(cd app/ui && npm run e2e)            # graph and case-file browser checks on recorded traces (after build)
+(cd app/ui && npm run e2e)            # graph, case-file and PDF browser checks on recorded traces (after build)
+#   CT_E2E_PDF_DIR=<folder> keeps the PDFs the checks make; read them with pdftotext / pdftoppm
 (cd app/ui && npm run dev)            # http://localhost:5173/#token=devtoken (proxies /api to 7979)
 http://localhost:5173/?mock=1         # UI on recorded fixtures, no network
 cargo clippy --manifest-path app/src-tauri/Cargo.toml -- -D warnings

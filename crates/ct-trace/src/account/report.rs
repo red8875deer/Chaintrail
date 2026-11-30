@@ -90,6 +90,11 @@ pub struct AccountTraceConfig {
     /// Continue an earlier trace: the chain of earlier seeds, for the record.
     #[serde(default)]
     pub continued_from: Option<String>,
+    /// Trace as the chain stood at this block (a saved trace re-run at its recorded tip):
+    /// movements in later blocks are left out of every history, so funds moved after it
+    /// are still held. The seed must be at or below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_height: Option<u64>,
 }
 
 impl Default for AccountTraceConfig {
@@ -106,6 +111,7 @@ impl Default for AccountTraceConfig {
             seed_share: None,
             mixed_in: None,
             continued_from: None,
+            as_of_height: None,
         }
     }
 }

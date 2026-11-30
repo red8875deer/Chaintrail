@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ct_core::{BlockRef, Chain, ScriptType, TxOutput};
@@ -19,6 +19,10 @@ struct Fake {
     summaries: HashMap<String, AddressSummary>,
     /// Keyed by (address, after_txid or "").
     pages: HashMap<(String, String), Vec<UtxoTx>>,
+    /// The tip height (0: the default, 900,000).
+    tip: AtomicU64,
+    /// The tip cannot be fetched.
+    tip_fails: AtomicBool,
     calls: Calls,
 }
 
@@ -51,7 +55,16 @@ impl BitcoinProvider for Fake {
 
     async fn tip_height(&self) -> Result<u64> {
         bump(&self.calls.tip_height);
-        Ok(900_000)
+        if self.tip_fails.load(Ordering::SeqCst) {
+            return Err(ProviderError::Unavailable {
+                source_name: "fake".into(),
+                detail: "down".into(),
+            });
+        }
+        Ok(match self.tip.load(Ordering::SeqCst) {
+            0 => 900_000,
+            t => t,
+        })
     }
 
     async fn address_summary(&self, address: &Address) -> Result<AddressSummary> {
@@ -364,29 +377,34 @@ async fn unspent_op_return_is_final_once_tx_cached() {
     c.outspends(&txid(1)).await.unwrap();
     assert_eq!(count(&c.inner.calls.outspends), 2);
 
-    // Once the tx is cached, the stored row is final.
+    // Once the tx is cached, the next fetch is stored as final (finality is decided when a
+    // row is fetched: a row saved before that cannot be checked against the tip it had).
     c.tx(&txid(1)).await.unwrap();
     assert_eq!(c.outspends(&txid(1)).await.unwrap(), spends);
-    assert_eq!(count(&c.inner.calls.outspends), 2);
+    assert_eq!(c.outspends(&txid(1)).await.unwrap(), spends);
+    assert_eq!(count(&c.inner.calls.outspends), 3);
 }
 
 #[test]
-fn outspends_finality_rules() {
+fn outspends_settled_rules() {
     let op_ret = tx(1, true, &[ScriptType::P2wpkh, ScriptType::OpReturn]);
     let plain = tx(1, true, &[ScriptType::P2wpkh, ScriptType::P2wpkh]);
 
     // Without the tx, the list cannot be checked against its outputs: never final.
-    assert!(!outspends_final(&[spent(true), spent(true)], None));
-    assert!(!outspends_final(&[], None));
-    assert!(outspends_final(&[spent(true), spent(true)], Some(&plain)));
-    assert!(!outspends_final(&[spent(true)], Some(&plain)));
-    assert!(!outspends_final(&[spent(true), unspent()], None));
-    assert!(outspends_final(&[spent(true), unspent()], Some(&op_ret)));
-    assert!(!outspends_final(&[spent(true), unspent()], Some(&plain)));
+    assert!(!outspends_settled(&[spent(true), spent(true)], None));
+    assert!(!outspends_settled(&[], None));
+    assert!(outspends_settled(&[spent(true), spent(true)], Some(&plain)));
+    assert!(!outspends_settled(&[spent(true)], Some(&plain)));
+    assert!(!outspends_settled(&[spent(true), unspent()], None));
+    assert!(outspends_settled(&[spent(true), unspent()], Some(&op_ret)));
+    assert!(!outspends_settled(&[spent(true), unspent()], Some(&plain)));
     // The spendable output's spend is unconfirmed.
-    assert!(!outspends_final(&[spent(false), unspent()], Some(&op_ret)));
+    assert!(!outspends_settled(
+        &[spent(false), unspent()],
+        Some(&op_ret)
+    ));
     // Output count disagrees with the tx.
-    assert!(!outspends_final(&[unspent()], Some(&op_ret)));
+    assert!(!outspends_settled(&[unspent()], Some(&op_ret)));
 }
 
 #[tokio::test]
@@ -571,11 +589,123 @@ async fn rows_saved_without_witness_scripts_are_fetched_again() {
     let mut old = new.clone();
     old.inputs[0].witness_script = None;
     let c = cached(Fake::default().with_tx(&new), LONG);
-    c.store.put_tx(&txid(1), &old).unwrap();
+    c.store.put_tx(&txid(1), &old, Finality::Final).unwrap();
 
     assert_eq!(c.tx(&txid(1)).await.unwrap(), new);
     assert_eq!(count(&c.inner.calls.tx), 1);
     // Saved again with the script: the next call is served from the cache.
     assert_eq!(c.tx(&txid(1)).await.unwrap(), new);
     assert_eq!(count(&c.inner.calls.tx), 1);
+}
+
+/// Near the tip: block 800,000 with the tip at 800,002 (three confirmations).
+fn near_tip(fake: Fake) -> Fake {
+    fake.tip.store(800_002, Ordering::SeqCst);
+    fake
+}
+
+#[tokio::test]
+async fn shallow_tx_is_served_only_while_fresh() {
+    // A block can still be reorganised away: its tx is not kept forever.
+    let t = tx(1, true, &[ScriptType::P2wpkh]);
+    let c = cached(near_tip(Fake::default().with_tx(&t)), Duration::ZERO);
+    c.tx(&txid(1)).await.unwrap();
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 2);
+
+    // Within the volatile lifetime it is served.
+    let c = cached(near_tip(Fake::default().with_tx(&t)), LONG);
+    c.tx(&txid(1)).await.unwrap();
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 1);
+}
+
+#[tokio::test]
+async fn tx_becomes_final_once_deep() {
+    let t = tx(1, true, &[ScriptType::P2wpkh]);
+    let c = cached(near_tip(Fake::default().with_tx(&t)), Duration::ZERO);
+    c.tx(&txid(1)).await.unwrap();
+    // Six blocks later (and once the reused tip is refreshed) the next fetch is final.
+    c.inner.tip.store(800_006, Ordering::SeqCst);
+    c.remember_tip(800_006);
+    c.tx(&txid(1)).await.unwrap();
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 2);
+}
+
+#[tokio::test]
+async fn nothing_is_final_without_the_tip() {
+    let t = tx(1, true, &[ScriptType::P2wpkh]);
+    let fake = Fake::default().with_tx(&t);
+    fake.tip_fails.store(true, Ordering::SeqCst);
+    let c = cached(fake, Duration::ZERO);
+    c.tx(&txid(1)).await.unwrap();
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 2);
+}
+
+#[tokio::test]
+async fn rows_from_before_depth_was_recorded() {
+    // A row written by an older version: final only if fetched a day after its block (by
+    // then it was deep), so a tx cached at one confirmation is fetched again.
+    let t = tx(1, true, &[ScriptType::P2wpkh]);
+    let c = cached(Fake::default().with_tx(&t), Duration::ZERO);
+    c.store.put_tx(&txid(1), &t, Finality::Unknown).unwrap();
+    let block_ms = 1_700_000_000_i64 * 1000;
+    c.store.execute_for_test(&format!(
+        "UPDATE btc_tx SET fetched_at = {}",
+        block_ms + 600_000
+    ));
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 1);
+
+    // Fetched a day after the block: settled, served without asking.
+    c.store.put_tx(&txid(1), &t, Finality::Unknown).unwrap();
+    c.store.execute_for_test(&format!(
+        "UPDATE btc_tx SET fetched_at = {}",
+        block_ms + SETTLED_AFTER.as_millis() as i64
+    ));
+    c.tx(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.tx), 1);
+}
+
+#[tokio::test]
+async fn shallow_spends_are_not_final() {
+    let t = tx(1, true, &[ScriptType::P2wpkh, ScriptType::P2wpkh]);
+    let c = cached(
+        near_tip(
+            Fake::default()
+                .with_tx(&t)
+                .with_outspends(&txid(1), vec![spent(true), spent(true)]),
+        ),
+        Duration::ZERO,
+    );
+    c.tx(&txid(1)).await.unwrap();
+    c.outspends(&txid(1)).await.unwrap();
+    c.outspends(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.outspends), 2);
+
+    // A legacy row fetched minutes after the spending block is not settled either.
+    c.store
+        .put_outspends(&txid(1), &[spent(true), spent(true)], Finality::Unknown)
+        .unwrap();
+    c.store.execute_for_test(&format!(
+        "UPDATE btc_outspends SET fetched_at = {}",
+        1_700_000_000_i64 * 1000 + 60_000
+    ));
+    c.outspends(&txid(1)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.outspends), 3);
+}
+
+#[tokio::test]
+async fn older_page_with_shallow_txs_is_not_final() {
+    let t1 = tx(1, true, &[ScriptType::P2wpkh]);
+    let after = txid(9);
+    let c = cached(
+        near_tip(Fake::default().with_page(Some(&after), &[&t1])),
+        Duration::ZERO,
+    );
+    c.address_txs(&addr(), Some(&after)).await.unwrap();
+    c.address_txs(&addr(), Some(&after)).await.unwrap();
+    assert_eq!(count(&c.inner.calls.address_txs), 2);
 }

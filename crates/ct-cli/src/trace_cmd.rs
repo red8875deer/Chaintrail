@@ -22,6 +22,8 @@ pub struct TraceArgs {
     pub no_address_checks: bool,
     /// Save every fetched response here, for offline replay (golden tests, bug reports).
     pub record: Option<std::path::PathBuf>,
+    /// Trace as the chain stood at this block (later spends ignored).
+    pub as_of: Option<u64>,
 }
 
 pub async fn btc_trace(
@@ -55,6 +57,7 @@ pub async fn btc_trace(
         max_txs: args.max_txs,
         min_amount,
         check_addresses: !args.no_address_checks,
+        as_of_height: args.as_of,
         ..Default::default()
     };
 
@@ -151,13 +154,19 @@ fn render_lead(out: &mut String, n: usize, l: &Lead, seed_amount: u64) -> Result
 
 /// Parse a decimal BTC amount ("0.05") into sats without floating point.
 fn parse_btc(s: &str) -> Result<u64> {
-    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
-    if frac.len() > 8 || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit()) {
+    let t = crate::account_trace_cmd::decimal_point(s, 8)?;
+    let (int, frac) = t.split_once('.').unwrap_or((&t, ""));
+    if (int.is_empty() && frac.is_empty())
+        || frac.len() > 8
+        || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit())
+    {
         anyhow::bail!("not a BTC amount: {s}");
     }
     let int: u64 = if int.is_empty() { 0 } else { int.parse()? };
     let frac: u64 = format!("{frac:0<8}").parse()?;
-    Ok(int * 100_000_000 + frac)
+    int.checked_mul(100_000_000)
+        .and_then(|sats| sats.checked_add(frac))
+        .ok_or_else(|| anyhow::anyhow!("more bitcoin than exists: {s}"))
 }
 
 /// Percentage with two decimals using integer maths.
@@ -185,6 +194,12 @@ fn render(r: &TraceReport, source: &str) -> Result<String> {
         r.config.max_txs,
         btc(r.min_amount)
     )?;
+    if let Some(h) = r.config.as_of_height {
+        writeln!(
+            out,
+            "As of     block {h}: later transactions are ignored (address activity is today's)"
+        )?;
+    }
     writeln!(
         out,
         "Work      {} transactions{}, {} address checks via {source}",

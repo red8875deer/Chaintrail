@@ -388,15 +388,20 @@ impl AppService {
             max_txs: req.max_txs.unwrap_or(defaults.max_txs).clamp(1, 5_000),
             min_amount: req.min_sats,
             check_addresses: req.check_addresses.unwrap_or(true),
-            seed_share: req.share_sats.filter(|s| *s > 0),
+            // A share of 0 is passed on (and refused), never read as "the whole output".
+            seed_share: req.share_sats,
             mixed_in: req.mixed_in.as_deref().map(normalize_txid).transpose()?,
             continued_from: req
                 .continued_from
                 .as_deref()
                 .map(normalize_trail)
                 .transpose()?,
+            as_of_height: req.as_of_height,
             ..defaults
         };
+        if let Some(h) = req.as_of_height {
+            check_as_of(h, self.provider.tip_height().await.ok())?;
+        }
         let labels = self.labels();
         let provider = ct_providers::bitcoin::Stoppable::new(self.provider.as_ref(), stop);
         let report =
@@ -410,6 +415,7 @@ impl AppService {
             tip_height: self.provider.tip_height().await.ok(),
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
+            as_of_height: req.as_of_height,
         };
         Ok(TraceView {
             report,
@@ -605,7 +611,8 @@ impl AppService {
             min_amount: units(&req.min_units, "The minimum")?,
             rule: req.rule.unwrap_or_default(),
             check_addresses: req.check_addresses.unwrap_or(true),
-            seed_share: units(&req.share_units, "The share to follow")?.filter(|s| *s > 0),
+            // A share of 0 is passed on (and refused), never read as "the whole transfer".
+            seed_share: units(&req.share_units, "The share to follow")?,
             mixed_in: req
                 .mixed_in
                 .as_deref()
@@ -616,8 +623,12 @@ impl AppService {
                 .as_deref()
                 .map(|t| normalize_account_trail(chain, t))
                 .transpose()?,
+            as_of_height: req.as_of_height,
             ..defaults
         };
+        if let Some(h) = req.as_of_height {
+            check_as_of(h, provider.tip_height().await.ok())?;
+        }
         let labels = self.labels();
         let report = trace_account(provider, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
@@ -629,6 +640,7 @@ impl AppService {
             tip_height: provider.tip_height().await.ok(),
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
+            as_of_height: req.as_of_height,
         };
         Ok(AccountTraceView {
             report,
@@ -692,11 +704,9 @@ impl AppService {
                             "extra"
                         }
                         .to_string(),
-                        file: if builtin {
-                            None
-                        } else {
-                            path.file_name().map(|n| n.to_string_lossy().into_owned())
-                        },
+                        // Built-in packs name their file in data/labels, so their digest
+                        // can be checked against the published file.
+                        file: p.file.clone(),
                         digest: p.digest.clone(),
                     }
                 })
@@ -810,6 +820,16 @@ impl AppService {
 const MAX_TRAIL: usize = 12;
 
 /// A chain of trace seeds separated by " > ", each normalised.
+/// A block to trace as of must exist: at or below the current tip (when the source says).
+fn check_as_of(height: u64, tip: Option<u64>) -> Result<()> {
+    match tip {
+        Some(tip) if height > tip => Err(ServiceError::invalid(format!(
+            "block {height} is not mined yet (the chain is at block {tip})"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn normalize_trail(text: &str) -> Result<String> {
     let mut parts: Vec<String> = text
         .split(" > ")
@@ -1174,6 +1194,7 @@ mod tests {
             share_units: None,
             mixed_in: None,
             continued_from: None,
+            as_of_height: None,
         };
         let t = s
             .account_trace(req(2, Some(eth(500).to_string()), 1), &mut |_| {})
@@ -1312,6 +1333,7 @@ mod tests {
                     share_sats: None,
                     mixed_in: None,
                     continued_from: None,
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )
@@ -1335,7 +1357,19 @@ mod tests {
             .iter()
             .find(|p| p.origin == "built-in")
             .unwrap();
-        assert!(builtin.file.is_none() && builtin.digest.len() == 64);
+        // A built-in pack names its file in data/labels, whose digest it records.
+        let file = builtin
+            .file
+            .as_deref()
+            .expect("built-in packs name their file");
+        assert!(!file.contains('/') && file.ends_with(".toml"), "{file}");
+        let text = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data/labels")
+                .join(file),
+        )
+        .unwrap();
+        assert_eq!(builtin.digest, ct_labels::sha3_hex(&text));
         assert_eq!(d.labels.packs.len(), s.label_packs().len());
         // A saved trace reads back as it was written.
         let json = serde_json::to_value(&t).unwrap();
@@ -1370,6 +1404,7 @@ mod tests {
                         "{} → 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2",
                         txid(7).to_uppercase()
                     )),
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )
@@ -1412,6 +1447,7 @@ mod tests {
                     share_sats: None,
                     mixed_in: None,
                     continued_from: None,
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )

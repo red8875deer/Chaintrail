@@ -30,6 +30,13 @@ It produces:
    (ADR-0013) and every export carry it, so a trace says exactly which chain data and label
    data it reflects.
 
+**As of a block.** A trace can be run as the chain stood at a block (`as_of_height`; a saved
+trace re-run at its recorded tip): Bitcoin spends in later blocks, or not yet confirmed, are
+treated as not made (the coin is "at rest as of block N", a fact as of that block); account
+histories leave out every later movement. The seed must be confirmed at or below the block.
+What is not historical is said wherever the block is shown: address activity counts (the
+busy-wallet check), contract checks and labels are those current when the trace runs.
+
 ## 2. Endpoints (where tracing stops)
 
 | Category | How it's recognised |
@@ -293,7 +300,10 @@ How account traces work is decided in ADR-0012; in short (implemented in
   only dust was mixed in (address poisoning), that is the whole amount and the amount is a
   fact again.
 - **Endpoints.** Labels that stop (§2); contracts (funds sent to a contract are pooled:
-  "Sent to a contract", named from labels or the verified contract name); busy addresses
+  "Sent to a contract", named from labels or the verified contract name), except
+  smart-contract wallets, which hold their owners' funds like a plain address and are
+  followed through (Safe multisigs, by their verified name `GnosisSafeProxy` or
+  `SafeProxy`, `CONTRACT_WALLET_NAMES`); busy addresses
   (1,000+ transactions or token transfers: Medium, 10,000+: High, `ACCOUNT_SERVICE_*`; or a
   history longer than the trace's history limit); deposit addresses (§4.1). Perpetrators'
   and persons' wallets are followed. Backward, tokens issued by the zero address (Tron:

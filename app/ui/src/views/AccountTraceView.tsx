@@ -127,6 +127,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
         share: f.share,
         mixed: f.mixed,
         from: f.from,
+        asOf: f.asOf,
         run: true,
       };
       const current = parseRoute(window.location.hash);
@@ -227,7 +228,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
         ...f,
         ...(reset ? { ...DEFAULT_LIMITS, linkLimits: false } : {}),
         [k]: v,
-        ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined } : {}),
+        ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined, asOf: undefined } : {}),
         ...(limit ? { linkLimits: false } : {}),
       };
     });
@@ -292,7 +293,7 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
                 const t = picks.find((x) => pickKey(x.to, x.asset.contract) === e.target.value);
                 if (!t) return;
                 setFormError("");
-                setForm((f) => ({ ...f, to: t.to, token: t.asset.contract ?? "", share: undefined, mixed: undefined, from: undefined }));
+                setForm((f) => ({ ...f, to: t.to, token: t.asset.contract ?? "", share: undefined, mixed: undefined, from: undefined, asOf: undefined }));
               }}
             >
               <option value="" disabled>
@@ -368,6 +369,15 @@ export function AccountTraceView({ chain, params }: { chain: AccountChain; param
               onClick={() => setForm((f) => ({ ...f, ...DEFAULT_LIMITS, linkLimits: false }))}
             >
               Use the defaults
+            </button>
+          </p>
+        )}
+        {form.asOf !== undefined && (
+          <p className="continuation" role="note">
+            <strong>As of block {formatInt(form.asOf)}:</strong> movements in later blocks are ignored, so funds are shown
+            where they were then. Address activity, contract checks and labels are today's.{" "}
+            <button type="button" className="btn subtle" disabled={running} onClick={() => void run({ ...form, asOf: undefined })}>
+              Trace on today's chain instead
             </button>
           </p>
         )}

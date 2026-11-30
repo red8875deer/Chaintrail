@@ -235,6 +235,8 @@ export interface TraceRequest {
   mixed_in?: string | null;
   /** Continue an earlier trace: that trace's seed, recorded in the settings. */
   continued_from?: string | null;
+  /** Trace as the chain stood at this block (a saved trace re-run at its recorded tip). */
+  as_of_height?: number | null;
 }
 
 export type StopReason =
@@ -331,6 +333,8 @@ export interface TraceConfig {
   mixed_in?: string | null;
   /** Continuing an earlier trace: that trace's seed (for the record only). */
   continued_from?: string | null;
+  /** Traced as the chain stood at this block: later spends were ignored. */
+  as_of_height?: number | null;
 }
 
 /** One output of the seed transaction included in the trace. */
@@ -442,6 +446,9 @@ export interface TraceData {
   /** Data came through the local cache (spend status can be up to its lifetime older). */
   cached: boolean;
   labels: LabelData;
+  /** Run as the chain stood at this block: later transactions were ignored (address activity
+   * counts and contract checks are still today's). */
+  as_of_height?: number | null;
 }
 
 export interface LabelData {
@@ -458,7 +465,7 @@ export interface PackRef {
   as_of: string | null;
   labels: number;
   origin: "built-in" | "user" | "extra";
-  /** File name only (never its folder). */
+  /** File name only (never its folder); a built-in pack's file in data/labels. */
   file: string | null;
   /** SHA3-256 of the pack file. */
   digest: string;
@@ -725,6 +732,8 @@ export interface AccountTraceRequest {
   share_units?: Units | null;
   mixed_in?: string | null;
   continued_from?: string | null;
+  /** Trace as the chain stood at this block (a saved trace re-run at its recorded tip). */
+  as_of_height?: number | null;
 }
 
 export interface AccountTraceConfig {
@@ -739,6 +748,8 @@ export interface AccountTraceConfig {
   seed_share: Units | null;
   mixed_in: string | null;
   continued_from: string | null;
+  /** Traced as the chain stood at this block: later movements were ignored. */
+  as_of_height?: number | null;
 }
 
 export interface AccountLead {

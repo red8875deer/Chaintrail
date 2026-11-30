@@ -41,6 +41,8 @@ interface FormState {
   mixed?: string;
   /** The earlier traces' seeds, first to latest (" > " between), for the record. */
   from?: string;
+  /** Trace as the chain stood at this block (a saved trace re-run at its recorded tip). */
+  asOf?: number;
   /** Limits came with a link (an example, a shared trace): a new transaction id starts
    * from the defaults again instead of quietly keeping them. */
   linkLimits?: boolean;
@@ -76,6 +78,7 @@ function fromParams(p: TraceParams | null): FormState {
     share: p?.share,
     mixed: p?.mixed,
     from: p?.from,
+    asOf: p?.asOf,
     linkLimits:
       p !== null &&
       ((p.maxHops ?? DEFAULT_MAX_HOPS) !== DEFAULT_MAX_HOPS ||
@@ -124,6 +127,7 @@ function toRequest(f: FormState): TraceRequest | string {
     share_sats: f.share ?? null,
     mixed_in: f.mixed ?? null,
     continued_from: f.from ?? null,
+    as_of_height: f.asOf ?? null,
   };
 }
 
@@ -170,6 +174,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
       share: f.share,
       mixed: f.mixed,
       from: f.from,
+      asOf: f.asOf,
       run: true,
     };
     const current = parseRoute(window.location.hash);
@@ -276,7 +281,7 @@ export function TraceView({ params }: { params: TraceParams | null }) {
         ...f,
         ...(reset ? { ...DEFAULT_LIMITS, linkLimits: false } : {}),
         [k]: v,
-        ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined } : {}),
+        ...(seedChanged ? { share: undefined, mixed: undefined, from: undefined, asOf: undefined } : {}),
         ...(limit ? { linkLimits: false } : {}),
       };
     });
@@ -360,6 +365,15 @@ export function TraceView({ params }: { params: TraceParams | null }) {
               onClick={() => setForm((f) => ({ ...f, ...DEFAULT_LIMITS, linkLimits: false }))}
             >
               Use the defaults
+            </button>
+          </p>
+        )}
+        {form.asOf !== undefined && (
+          <p className="continuation" role="note">
+            <strong>As of block {formatInt(form.asOf)}:</strong> spends in later blocks are ignored, so funds are shown where
+            they were then. Address activity (busy-wallet checks) and labels are today's.{" "}
+            <button type="button" className="btn subtle" disabled={running} onClick={() => void run({ ...form, asOf: undefined })}>
+              Trace on today's chain instead
             </button>
           </p>
         )}

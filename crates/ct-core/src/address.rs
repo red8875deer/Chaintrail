@@ -124,6 +124,10 @@ impl Address {
             .strip_prefix("0x")
             .or_else(|| h.strip_prefix("0X"))
             .unwrap_or(h);
+        // Data from a source: anything but ASCII hex is refused before it is sliced.
+        if !h.is_ascii() {
+            return Err(invalid(Chain::Tron, "invalid hex"));
+        }
         let body = match h.len() {
             40 => h,
             42 if h[..2].eq_ignore_ascii_case("41") => &h[2..],
@@ -376,6 +380,14 @@ mod tests {
         assert_eq!(from_hex, usdt);
         let from_41 = Address::tron_from_hex("41a614f803b6fd780986a42c78ec9c7f77e6ded13c").unwrap();
         assert_eq!(from_41, usdt);
+    }
+
+    #[test]
+    fn tron_hex_with_non_ascii_is_refused_not_a_panic() {
+        // 42 bytes whose first character is three bytes long.
+        let bad = format!("€{}", "0".repeat(39));
+        assert_eq!(bad.len(), 42);
+        assert!(Address::tron_from_hex(&bad).is_err());
     }
 
     #[test]

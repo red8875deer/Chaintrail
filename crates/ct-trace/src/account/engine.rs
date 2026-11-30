@@ -13,7 +13,7 @@ use ct_core::{
     AccountSummary, AccountTx, Address, Asset, ChainPosition, Claim, Confidence, EntityCategory,
     Label,
 };
-use ct_heuristics::account::{Move, deposit_pattern, service_from_account};
+use ct_heuristics::account::{Move, contract_wallet, deposit_pattern, service_from_account};
 use ct_providers::{AccountProvider, ProviderError};
 
 use super::allocate::{AllocationRule, Bound, Event, allocate, apportion, lower_bounds, mul_div};
@@ -125,6 +125,33 @@ enum HKind {
     Fee,
 }
 
+/// Order of a movement's kind within a Tron block: incoming, fees, outgoing.
+fn rank(k: &HKind) -> u8 {
+    match k {
+        HKind::In(_) => 0,
+        HKind::Fee => 1,
+        HKind::Out(_) => 2,
+    }
+}
+
+/// The key that puts an address's movements in chain order. Ethereum: exact position, then
+/// hash. Tron sources do not say where a transaction sits in its block (`tx_index` 0), so
+/// within a block incoming transfers are taken to come first (an address cannot spend what
+/// it has not received), then fees, then outgoing transfers, each by transaction and
+/// position. Used for the history and for every replay of it, so both agree.
+fn chain_order<'k>(
+    tron: bool,
+    pos: &ChainPosition,
+    rank: u8,
+    tx_hash: &'k str,
+) -> (u64, u8, &'k str, ChainPosition, &'k str) {
+    if tron {
+        (pos.block_height, rank, tx_hash, *pos, "")
+    } else {
+        (pos.block_height, 0, "", *pos, tx_hash)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct HEvent {
     pos: ChainPosition,
@@ -199,6 +226,23 @@ pub async fn trace_account(
             seed.tx_hash
         )));
     }
+    if let Some(h) = config.as_of_height {
+        match &tx.block {
+            Some(b) if b.height <= h => {}
+            Some(b) => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is in block {}, after block {h}: it did not exist yet",
+                    seed.tx_hash, b.height
+                )));
+            }
+            None => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is not confirmed: it is not in the chain as of block {h}",
+                    seed.tx_hash
+                )));
+            }
+        }
+    }
     let seed_transfers: Vec<_> = tx
         .transfers
         .iter()
@@ -218,15 +262,29 @@ pub async fn trace_account(
     };
     let seed_asset = first.asset.clone();
     let seed_from = first.from.clone();
-    let total: u128 = seed_transfers.iter().map(|t| t.amount.raw).sum();
+    let total: u128 = seed_transfers
+        .iter()
+        .try_fold(0u128, |acc, t| acc.checked_add(t.amount.raw))
+        .ok_or_else(|| {
+            ProviderError::InvalidInput(format!(
+                "the transfers of {} are too large to add up (typical of spam tokens)",
+                seed.tx_hash
+            ))
+        })?;
     let seed_amount = match config.seed_share {
         Some(s) if s > total => {
             return Err(ProviderError::InvalidInput(format!(
                 "the share to follow ({s}) is more than the transfer ({total})"
             )));
         }
-        Some(s) if s > 0 => s,
-        _ => total,
+        // Never read as "all of it": a continuation of nothing has nothing to follow.
+        Some(0) => {
+            return Err(ProviderError::InvalidInput(
+                "the share to follow is 0: there is nothing to trace".into(),
+            ));
+        }
+        Some(s) => s,
+        None => total,
     };
     let min_amount = match config.min_amount {
         Some(m) if m > seed_amount => {
@@ -454,6 +512,8 @@ impl<'a> AccountTracer<'a> {
         let (address, token) = key;
         let mut events = Vec::new();
         let mut cursor: Option<String> = None;
+        // Cursors already used: a source that hands one out twice would page forever.
+        let mut seen = std::collections::HashSet::new();
         self.stats.histories += 1;
         loop {
             self.stats.requests += 1;
@@ -462,7 +522,16 @@ impl<'a> AccountTracer<'a> {
                 .history(address, token.as_ref(), cursor.as_deref())
                 .await
                 .map_err(|e| Some(e.to_string()))?;
+            // As of a block: later movements had not happened. Pages run oldest first, so
+            // once one reaches past it, no later page is needed.
+            let as_of = self.config.as_of_height;
+            let past = |h: u64| as_of.is_some_and(|a| h > a);
+            let reached_end = page.transfers.iter().any(|t| past(t.block_height))
+                || page.fees.iter().any(|f| past(f.block_height));
             for t in page.transfers {
+                if past(t.block_height) {
+                    continue;
+                }
                 if t.from == t.to {
                     continue; // a transfer to oneself moves nothing
                 }
@@ -482,7 +551,7 @@ impl<'a> AccountTracer<'a> {
                 });
             }
             for f in page.fees {
-                if f.amount > 0 {
+                if f.amount > 0 && !past(f.block_height) {
                     events.push(HEvent {
                         pos: f.position(),
                         tx_hash: f.tx_hash,
@@ -495,31 +564,28 @@ impl<'a> AccountTracer<'a> {
             if events.len() as u32 > self.config.max_history {
                 return Err(None);
             }
+            if reached_end {
+                break;
+            }
             match page.next {
-                Some(n) if Some(&n) != cursor.as_ref() => cursor = Some(n),
-                _ => break,
+                Some(n) if seen.insert(n.clone()) => cursor = Some(n),
+                Some(n) => {
+                    return Err(Some(format!(
+                        "the data source repeated a page of the history ({n})"
+                    )));
+                }
+                None => break,
             }
         }
-        if self.provider.chain() == ct_core::Chain::Tron {
-            // Tron sources do not say where a transaction sits in its block: within a block,
-            // incoming transfers are taken to come first (an address cannot spend what it has
-            // not received), then fees, then outgoing transfers.
-            let rank = |k: &HKind| match k {
-                HKind::In(_) => 0,
-                HKind::Fee => 1,
-                HKind::Out(_) => 2,
-            };
-            events.sort_by(|a, b| {
-                (a.pos.block_height, rank(&a.kind), &a.tx_hash, a.pos).cmp(&(
-                    b.pos.block_height,
-                    rank(&b.kind),
-                    &b.tx_hash,
-                    b.pos,
-                ))
-            });
-        } else {
-            events.sort_by(|a, b| a.pos.cmp(&b.pos).then(a.tx_hash.cmp(&b.tx_hash)));
-        }
+        let tron = self.provider.chain() == ct_core::Chain::Tron;
+        events.sort_by(|a, b| {
+            chain_order(tron, &a.pos, rank(&a.kind), &a.tx_hash).cmp(&chain_order(
+                tron,
+                &b.pos,
+                rank(&b.kind),
+                &b.tx_hash,
+            ))
+        });
         Ok(events)
     }
 
@@ -717,7 +783,9 @@ impl<'a> AccountTracer<'a> {
                 ))));
             }
             Ok(Some(s)) => {
-                if s.is_contract {
+                // A smart-contract wallet (Safe) holds its owners' funds like a plain address:
+                // followed, not an endpoint.
+                if s.is_contract && !contract_wallet(&s) {
                     return Some(contract_endpoint(&s));
                 }
                 if !exempt
@@ -986,8 +1054,10 @@ impl<'a> AccountTracer<'a> {
     async fn first_native_funder(&mut self, address: &Address) -> Option<Address> {
         self.stats.requests += 1;
         let page = self.provider.history(address, None, None).await.ok()?;
+        let as_of = self.config.as_of_height;
         page.transfers
             .into_iter()
+            .filter(|t| as_of.is_none_or(|h| t.block_height <= h))
             .filter(|t| &t.to == address && &t.from != address && t.amount.raw > 0)
             .min_by_key(|t| t.position())
             .map(|t| t.from)
@@ -1006,6 +1076,8 @@ impl<'a> AccountTracer<'a> {
         // The replayed timeline: history events, traced inflows coloured. An inflow the
         // history does not show (it should) is added where it happened.
         let mut timeline: Vec<(ChainPosition, Event, Option<usize>)> = Vec::new();
+        // The transaction of each inflow entry (empty for outflows: they name their event).
+        let mut inflow_tx: Vec<String> = Vec::new();
         let mut placed = vec![false; colours.len()];
         // Which history event each traced inflow is.
         let mut taken = vec![false; history.len()];
@@ -1058,6 +1130,7 @@ impl<'a> AccountTracer<'a> {
                                 },
                                 None,
                             ));
+                            inflow_tx.push(e.tx_hash.clone());
                         }
                     }
                     if left > 0 {
@@ -1069,10 +1142,12 @@ impl<'a> AccountTracer<'a> {
                             },
                             None,
                         ));
+                        inflow_tx.push(e.tx_hash.clone());
                     }
                 }
                 HKind::Out(_) | HKind::Fee => {
                     timeline.push((e.pos, Event::Out { amount: e.amount }, Some(hi)));
+                    inflow_tx.push(String::new());
                 }
             }
         }
@@ -1086,10 +1161,27 @@ impl<'a> AccountTracer<'a> {
                     },
                     None,
                 ));
+                inflow_tx.push(c.tx_hash.clone());
             }
         }
-        // Stable: history order within a position is kept; added inflows come after.
-        timeline.sort_by_key(|(p, _, _)| *p);
+        // In the history's chain order (stable: within one position history order is kept;
+        // added inflows come after). Each entry's transaction and kind: from its history
+        // event, or for an added inflow, from its colour.
+        let tron = self.provider.chain() == ct_core::Chain::Tron;
+        let mut order: Vec<usize> = (0..timeline.len()).collect();
+        {
+            let key_of = |i: usize| {
+                let (pos, e, hist) = &timeline[i];
+                let (r, tx) = match (hist, e) {
+                    (Some(hi), _) => (rank(&history[*hi].kind), history[*hi].tx_hash.as_str()),
+                    (None, _) => (0, inflow_tx[i].as_str()),
+                };
+                chain_order(tron, pos, r, tx)
+            };
+            order.sort_by(|a, b| key_of(*a).cmp(&key_of(*b)));
+        }
+        let timeline: Vec<(ChainPosition, Event, Option<usize>)> =
+            order.into_iter().map(|i| timeline[i]).collect();
         let events: Vec<Event> = timeline.iter().map(|(_, e, _)| *e).collect();
         let alloc = allocate(&events, colours.len(), self.config.rule);
         // What each outflow (and the end) carries of sure traced funds, whatever the rule.
@@ -1263,7 +1355,10 @@ impl<'a> AccountTracer<'a> {
         };
         self.leads.push(AccountLead {
             kind: LeadKind::AtRest,
-            title: "Funds at rest (still held)".into(),
+            title: match self.config.as_of_height {
+                Some(h) => format!("Funds at rest (still held as of block {h})"),
+                None => "Funds at rest (still held)".into(),
+            },
             category: None,
             address: Some(key.0.clone()),
             via: main.from.clone(),
@@ -1323,6 +1418,7 @@ impl<'a> AccountTracer<'a> {
         if !ends_here
             && let Ok(Some(s)) = self.summary(to).await
             && s.is_contract
+            && !contract_wallet(&s)
             && let Ok(tx) = self.tx(&event.tx_hash).await
         {
             let address = &key.0;

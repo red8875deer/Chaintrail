@@ -42,13 +42,13 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | `ct-core` | done (Bitcoin, account chains) | Domain types. No I/O. Everything else depends on it. Account chains: `Transfer` with its `ChainPosition`, `FeePayment`, `AccountSummary`, `AccountTx`, `HistoryPage`. |
 | `ct-providers` | Bitcoin, Ethereum (Blockscout), Tron (TronGrid, Tronscan) | One adapter per data source, behind per-chain traits (`BitcoinProvider`, `AccountProvider`: `account`, `history`, `tx`, `recent`, `token_balances`). Converts API JSON into `ct-core` types. TronGrid takes TRC-20 block heights from Tronscan's transfer list. |
 | `ct-cli` | `check`, `btc`/`eth`/`tron` `address`, `tx`, `trace`, `labels`, `serve` | Command-line front end. |
-| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache. Confirmed blocks never change, so cached txs are reused forever (account chains: once deeper than 64 / 20 blocks). |
+| `ct-store` | done (Bitcoin, Ethereum, Tron) | SQLite cache. Data deep enough below the tip when fetched cannot be reorganised away and is reused forever (Bitcoin 6, Ethereum 64, Tron 20 blocks); data nearer the tip expires like other volatile data. |
 | `ct-heuristics` | Bitcoin done; account: busy wallets, deposit addresses | Pure functions over `ct-core` types. Each heuristic returns a scored inference with evidence. |
 | `ct-trace` | Bitcoin done; account engine (`account/`) done | Bitcoin engine (`btc.rs`) and account engine (`account/`: allocation rules, timeline replay, swaps, report, graph, in-memory provider and record/replay). |
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |
 | `ct-service` | done | `AppService`: every UI command; request/response views (`views.rs`); case files (`cases.rs`, ADR-0013); each trace's record of what it was made with (`TraceData`). |
 | `app/src-tauri` | done | Tauri 2 desktop shell; one command per `AppService` method; own Cargo workspace. |
-| `app/ui` | done | React + TypeScript + Cytoscape UI; `src/api/types.ts` mirrors `views.rs`; `?mock=1` uses `fixtures/`. Draws a readable display graph built from the report graph (`lib/graph.ts`, ADR-0011). Bitcoin and Ethereum/Tron traces go through one model (`lib/model.ts`: BigInt amounts with their asset and seed equivalent; swaps as their own node) into the same board (`components/TraceBoard.tsx`). Ethereum/Tron fixtures are synthetic for now (`fixtures/synthetic-*.json`). |
+| `app/ui` | done | React + TypeScript + Cytoscape UI; `src/api/types.ts` mirrors `views.rs`; `?mock=1` uses `fixtures/`. Draws a readable display graph built from the report graph (`lib/graph.ts`, ADR-0011). Bitcoin and Ethereum/Tron traces go through one model (`lib/model.ts`: BigInt amounts with their asset and seed equivalent; swaps as their own node) into the same board (`components/TraceBoard.tsx`) and every export: JSON, CSV, PNG and the PDF report of a trace or a whole case (`lib/report.ts`, `lib/pdf.ts`, ADR-0014). Ethereum/Tron fixtures are synthetic for now (`fixtures/synthetic-*.json`). |
 
 ## Data model
 

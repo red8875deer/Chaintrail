@@ -220,6 +220,27 @@ fn json<T: serde::Serialize>(v: T) -> Result<Value, ServiceError> {
     serde_json::to_value(v).map_err(|e| ServiceError::internal(e.to_string()))
 }
 
+/// Parses the request and runs service work that reads and writes files (and may wait for
+/// another window's lock) on the blocking thread pool, so other requests (a trace's
+/// progress, its Stop) are never held up behind it. A large body is parsed there too.
+async fn blocking<R, T>(
+    state: &Arc<AppState>,
+    body: &Bytes,
+    work: impl FnOnce(&AppService, R) -> Result<T, ServiceError> + Send + 'static,
+) -> Result<Value, ServiceError>
+where
+    R: DeserializeOwned + Send + 'static,
+    T: serde::Serialize + Send + 'static,
+{
+    let (state, body) = (state.clone(), body.clone());
+    tokio::task::spawn_blocking(move || {
+        let req = parse::<R>(&body)?;
+        json(work(&state.service, req)?)
+    })
+    .await
+    .map_err(|e| ServiceError::internal(format!("the request stopped unexpectedly: {e}")))?
+}
+
 async fn api(
     State(state): State<Arc<AppState>>,
     Path(command): Path<String>,
@@ -379,30 +400,21 @@ async fn api(
             Err(e) => Err(e),
         },
         "label_packs" => json(s.label_packs()),
-        "label_add" => match parse(&body) {
-            Ok(r) => s.label_add(r).and_then(json),
-            Err(e) => Err(e),
-        },
+        "label_add" => blocking(&state, &body, |s, r| s.label_add(r)).await,
         "update_ofac" => s.update_ofac().await.and_then(json),
         // Case files (ADR-0013).
-        "case_list" => s.case_list().and_then(json),
-        "case_create" => parse(&body).and_then(|r| s.case_create(r)).and_then(json),
-        "case_get" => parse(&body).and_then(|r| s.case_get(r)).and_then(json),
-        "case_update" => parse(&body).and_then(|r| s.case_update(r)).and_then(json),
-        "case_delete" => parse(&body).and_then(|r| s.case_delete(r)).and_then(json),
-        "case_add_trace" => parse(&body)
-            .and_then(|r| s.case_add_trace(r))
-            .and_then(json),
-        "case_trace" => parse(&body).and_then(|r| s.case_trace(r)).and_then(json),
-        "case_update_trace" => parse(&body)
-            .and_then(|r| s.case_update_trace(r))
-            .and_then(json),
-        "case_remove_trace" => parse(&body)
-            .and_then(|r| s.case_remove_trace(r))
-            .and_then(json),
-        "case_annotate" => parse(&body).and_then(|r| s.case_annotate(r)).and_then(json),
-        "case_export" => parse(&body).and_then(|r| s.case_export(r)).and_then(json),
-        "case_import" => parse(&body).and_then(|r| s.case_import(r)).and_then(json),
+        "case_list" => blocking(&state, &body, |s, _: Value| s.case_list()).await,
+        "case_create" => blocking(&state, &body, |s, r| s.case_create(r)).await,
+        "case_get" => blocking(&state, &body, |s, r| s.case_get(r)).await,
+        "case_update" => blocking(&state, &body, |s, r| s.case_update(r)).await,
+        "case_delete" => blocking(&state, &body, |s, r| s.case_delete(r)).await,
+        "case_add_trace" => blocking(&state, &body, |s, r| s.case_add_trace(r)).await,
+        "case_trace" => blocking(&state, &body, |s, r| s.case_trace(r)).await,
+        "case_update_trace" => blocking(&state, &body, |s, r| s.case_update_trace(r)).await,
+        "case_remove_trace" => blocking(&state, &body, |s, r| s.case_remove_trace(r)).await,
+        "case_annotate" => blocking(&state, &body, |s, r| s.case_annotate(r)).await,
+        "case_export" => blocking(&state, &body, |s, r| s.case_export(r)).await,
+        "case_import" => blocking(&state, &body, |s, r| s.case_import(r)).await,
         other => Err(ServiceError::new(
             ErrorKind::NotFound,
             format!("unknown command: {other}"),

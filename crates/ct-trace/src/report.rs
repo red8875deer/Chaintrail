@@ -38,6 +38,11 @@ pub struct TraceConfig {
     /// followed back to it. It does not change what is traced.
     #[serde(default)]
     pub continued_from: Option<String>,
+    /// Trace as the chain stood at this block (a saved trace re-run at its recorded tip):
+    /// spends in later blocks, or not yet confirmed, are ignored, so a coin spent after it
+    /// is at rest. The seed must be confirmed at or below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_height: Option<u64>,
 }
 
 impl Default for TraceConfig {
@@ -52,6 +57,7 @@ impl Default for TraceConfig {
             seed_share: None,
             mixed_in: None,
             continued_from: None,
+            as_of_height: None,
         }
     }
 }

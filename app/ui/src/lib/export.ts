@@ -75,6 +75,26 @@ function baseName(t: Trace): string {
   return t.chain === "bitcoin" ? `chaintrail-${t.direction}-${seed}` : `chaintrail-${t.chain}-${t.direction}-${seed}`;
 }
 
+/**
+ * What a lead's amount rests on, in words (the CSV's amount_basis and the PDF report): an
+ * on-chain amount, or an allocation after mixing or a swap (with the part that is traced
+ * funds whatever the rule, where known).
+ */
+export function amountBasis(t: Trace, l: Trace["leads"][number]): string {
+  if (t.chain === "bitcoin") return l.mixed_in ? `pro-rata share (funds mixed in ${l.mixed_in})` : "on-chain (unmixed)";
+  if (!isAllocated(t, l))
+    return l.mixed_in
+      ? `on-chain whatever the rule (other funds mixed in ${l.mixed_in} were too little to replace any of it)`
+      : "on-chain (unmixed)";
+  const part = certainPart(l);
+  return `${allocationTag(t)}${l.mixed_in ? ` (funds mixed or swapped in ${l.mixed_in})` : ""}${part !== null ? `; at least ${plainUnits(part, l.asset.decimals)} ${l.asset.symbol} of it whatever the rule` : ""}`;
+}
+
+/** An exact amount with its symbol (all 8 decimals for BTC, every significant one else). */
+export function exactAmount(t: Trace, amount: bigint, a: MAsset = t.seedAsset): string {
+  return exact(t, amount, a);
+}
+
 /** Who made an export, when, from what data and with which settings. */
 export interface Provenance {
   generated_at: string;
@@ -136,6 +156,9 @@ export function settingsText(view: AnyTrace): string {
     );
   else if (c.continuedFrom) parts.push(`continued from the trace of ${c.continuedFrom}`);
   if (c.mixedIn) parts.push(`funds already mixed in ${c.mixedIn}`);
+  const asOf = t.source.view.report.config.as_of_height;
+  if (asOf !== null && asOf !== undefined)
+    parts.push(`as of block ${asOf}: later transactions ignored (address activity, contract checks and labels current when run)`);
   return parts.join("; ");
 }
 
@@ -256,15 +279,7 @@ export function leadsCsv(view: AnyTrace, meta?: Provenance): string {
     for (const f of t.flows) if (mine(l, f)) by.set(f.txid, (by.get(f.txid) ?? 0n) + f.amount);
     return [...by].sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0))[0]?.[0] ?? "";
   };
-  const basisOf = (l: (typeof t.leads)[number]) => {
-    if (!account) return l.mixed_in ? `pro-rata share (funds mixed in ${l.mixed_in})` : "on-chain (unmixed)";
-    if (!isAllocated(t, l))
-      return l.mixed_in
-        ? `on-chain whatever the rule (other funds mixed in ${l.mixed_in} were too little to replace any of it)`
-        : "on-chain (unmixed)";
-    const part = certainPart(l);
-    return `${allocationTag(t)}${l.mixed_in ? ` (funds mixed or swapped in ${l.mixed_in})` : ""}${part !== null ? `; at least ${plainUnits(part, l.asset.decimals)} ${l.asset.symbol} of it whatever the rule` : ""}`;
-  };
+  const basisOf = (l: (typeof t.leads)[number]) => amountBasis(t, l);
   const rows: (string | number)[][] = t.leads.map((l) => {
     const c = describeClaim(l.claim);
     return [

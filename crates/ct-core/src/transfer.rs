@@ -63,7 +63,7 @@ impl Transfer {
         ChainPosition {
             block_height: self.block_height,
             tx_index: self.tx_index,
-            index: self.index + 1,
+            index: self.index.saturating_add(1),
         }
     }
 }

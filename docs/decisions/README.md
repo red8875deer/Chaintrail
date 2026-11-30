@@ -18,3 +18,4 @@ Supersede a decision with a new record instead of editing the old one.
 | [0011](0011-graph-display-layer.md) | The drawn graph is a readable view of the trace, never a different trace | Accepted |
 | [0012](0012-account-tracing.md) | Tracing on account chains (Ethereum, Tron) | Accepted |
 | [0013](0013-case-files.md) | Case files: investigations kept on this computer, traces saved with what they used | Accepted |
+| [0014](0014-pdf-report.md) | PDF reports of a trace or a whole case, made in the UI from the same model as the screen | Accepted |
