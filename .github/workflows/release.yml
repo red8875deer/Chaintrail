@@ -2,6 +2,13 @@ name: Release installers
 
 # Builds desktop installers for Windows, macOS and Linux and attaches them to a draft
 # GitHub release. Run it from the Actions tab, or push a tag like v0.1.0.
+#
+# The draft is made once, before the builds, and every build uploads to it: when each build
+# made its own, builds finishing in the same second each made one (0.3.0 got two drafts,
+# each with part of the installers). The draft names the commit that was built, so
+# publishing it tags that commit and not whatever `main` is by then. Running the workflow
+# again for the same version fills that version's draft again (installers of the same name
+# are replaced), so a failed build can simply be re-run.
 on:
   workflow_dispatch:
   push:
@@ -11,8 +18,44 @@ permissions:
   contents: write
 
 jobs:
+  draft:
+    name: draft release
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find or make the draft release of this version
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BODY: |
+            Early test build. The installers are not code-signed yet, so Windows and macOS will
+            warn before opening them. See README.md for what this version can do.
+            Third-party licences: THIRD_PARTY_NOTICES.md, installed with the app.
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
+          ids=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.draft and .tag_name == \"$tag\") | .id] | sort | map(tostring) | join(\" \")")
+          if [ -n "$ids" ]; then
+            id=${ids%% *}
+            if [ "$id" != "$ids" ]; then
+              echo "::warning::Several draft releases for $tag ($ids): the installers go to $id (the oldest); delete the others."
+            fi
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f target_commitish="$GITHUB_SHA" > /dev/null
+            echo "Filling the existing draft release $id for $tag (now at $GITHUB_SHA)."
+          else
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="ChainTrail $tag" \
+              -F draft=true -F prerelease=true -f body="$BODY" --jq .id)
+            echo "Made the draft release $id for $tag at $GITHUB_SHA."
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   build:
     name: installers (${{ matrix.os }})
+    needs: draft
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -44,11 +87,7 @@ jobs:
           # `app/ui` as the frontend folder and `npm --prefix ui` would point to app/ui/ui.
           projectPath: app/src-tauri
           tauriScript: npx --yes @tauri-apps/cli@2.12.6
-          tagName: v__VERSION__
-          releaseName: ChainTrail v__VERSION__
-          releaseBody: |
-            Early test build. The installers are not code-signed yet, so Windows and macOS will
-            warn before opening them. See README.md for what this version can do.
-            Third-party licences: THIRD_PARTY_NOTICES.md, installed with the app.
-          releaseDraft: true
-          prerelease: true
+          # Upload to the one draft made above (no tagName: the action makes no release).
+          releaseId: ${{ needs.draft.outputs.id }}
+          # The app has no updater, so there is no updater file to upload.
+          includeUpdaterJson: false
