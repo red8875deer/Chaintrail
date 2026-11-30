@@ -118,9 +118,11 @@ Dates are not committed; quality is.
 ## Phase 5: Cross-chain and reports
 - [ ] Bridge matching (deterministic where the protocol allows, probable otherwise)
 - [ ] Report export: PDF + CSV/XLSX with path, amounts, evidence, confidence
-- [ ] Case reproducibility (pinned block heights and label version): every trace now records the chain tip
-      when it finished and the label data used (SHA3-256 of each pack file and of all of them), in saved traces
-      and every export; still open: running a saved trace again *as of* its recorded chain tip
+- [x] Case reproducibility (pinned block heights and label version): every trace records the chain tip when it
+      finished and the label data used (SHA3-256 of each pack file and of all of them), in saved traces and
+      every export; a saved trace runs again *as of* its recorded tip ("Run again as of block N", CLI
+      `--as-of`): later transactions are ignored (address activity counts, contract checks and labels are
+      those current when it runs, and the record says so)
 
 ## Later
 - Watchlists and alerts when traced funds move

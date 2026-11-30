@@ -30,6 +30,13 @@ It produces:
    (ADR-0013) and every export carry it, so a trace says exactly which chain data and label
    data it reflects.
 
+**As of a block.** A trace can be run as the chain stood at a block (`as_of_height`; a saved
+trace re-run at its recorded tip): Bitcoin spends in later blocks, or not yet confirmed, are
+treated as not made (the coin is "at rest as of block N", a fact as of that block); account
+histories leave out every later movement. The seed must be confirmed at or below the block.
+What is not historical is said wherever the block is shown: address activity counts (the
+busy-wallet check), contract checks and labels are those current when the trace runs.
+
 ## 2. Endpoints (where tracing stops)
 
 | Category | How it's recognised |

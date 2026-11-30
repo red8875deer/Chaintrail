@@ -34,6 +34,11 @@ export function recordText(view: TraceView | AccountTraceView): string {
   if (!d) return `Found ${when}, by a version of ChainTrail that did not yet record the chain height and label data`;
   return [
     `Found ${when} with ChainTrail ${d.app_version}, from ${d.source}${d.cached ? " (through the local cache)" : ""}`,
+    ...(d.as_of_height !== null && d.as_of_height !== undefined
+      ? [
+          `traced as the chain stood at block ${formatInt(d.as_of_height)}: later transactions were ignored (address activity, contract checks and labels were those current when it ran)`,
+        ]
+      : []),
     d.tip_height !== null
       ? `the ${CHAIN_NAMES[d.chain]} chain tip was block ${formatInt(d.tip_height)} when it finished, so nothing later is in it`
       : "the chain tip was not known when it finished",
@@ -69,6 +74,10 @@ function SavedTrace({ saved }: { saved: Saved }) {
   const [entry, setEntry] = useState(saved.entry);
   const [kept, setKept] = useState("");
   const rerun = rerunRoute(entry, saved.request);
+  // The chain as it stood when the trace was made: its recorded tip (or the block it was
+  // already traced as of).
+  const tip = saved.view.data?.as_of_height ?? saved.view.data?.tip_height ?? null;
+  const rerunAsOf = tip !== null ? rerunRoute(entry, saved.request, tip) : null;
   const keepView = async () => {
     setKept("Saving…");
     try {
@@ -90,6 +99,15 @@ function SavedTrace({ saved }: { saved: Saved }) {
         {rerun && (
           <a className="btn primary" href={href(rerun)} title="A new trace with today's data and the same settings">
             Run again with current data
+          </a>
+        )}
+        {rerunAsOf && tip !== null && (
+          <a
+            className="btn"
+            href={href(rerunAsOf)}
+            title="A new trace with the same settings that ignores every transaction after the block the saved trace recorded"
+          >
+            Run again as of block {formatInt(tip)}
           </a>
         )}
         <button type="button" className="btn subtle" onClick={() => void keepView()} title="Keep the selected lead, hidden flows and open groups with the trace">

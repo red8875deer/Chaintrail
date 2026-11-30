@@ -93,6 +93,21 @@ describe("a saved trace runs again with the same settings", () => {
   });
 });
 
+describe("a saved trace runs again as of its recorded block", () => {
+  it("carries the block through the link, and the form's request", () => {
+    const r = rerunRoute(entry({}), { txid: T, vout: 1, direction: "forward" }, 926_000);
+    expect(r?.page === "trace" && r.params?.asOf).toBe(926_000);
+    // The link keeps it; with today's data there is none.
+    expect(parseRoute(href(r!))).toEqual(r);
+    const today = rerunRoute(entry({}), { txid: T, vout: 1, direction: "forward" });
+    expect(today?.page === "trace" && today.params?.asOf).toBeUndefined();
+    const e = entry({ kind: "account", chain: "ethereum", decimals: 6, symbol: "USDT" });
+    const a = rerunRoute(e, { chain: "ethereum", hash: T, to: "0x01", direction: "forward" }, 24_000_000);
+    expect(a?.page === "atrace" && a.params?.asOf).toBe(24_000_000);
+    expect(parseRoute(href(a!))).toEqual(a);
+  });
+});
+
 describe("notes are found however the id was typed", () => {
   const file = {
     annotations: [

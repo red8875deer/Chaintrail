@@ -78,8 +78,11 @@ storage only: "Save to case" offers it first, notes written from a trace's detai
 it, and the top bar names it.
 
 ## Consequences
-- Re-running a saved trace uses today's data. Re-running it **as of** its recorded chain tip
-  (ignoring later transactions) needs engine support and is open (ROADMAP Phase 5).
+- "Run again with current data" uses today's data; "Run again as of block N" ignores every
+  transaction after the saved trace's recorded tip (TRACING.md §1, "As of a block"). Address
+  activity counts, contract checks and labels are still those current when it runs, so an
+  as-of run can differ from the saved one where a wallet became busy or a label changed since;
+  the label digest shows the latter.
 - Saved traces can be large (megabytes for big graphs). `chaintrail serve` accepts request
   bodies up to 256 MiB for saving and importing; a case holds at most 500 traces.
 - Deleting a case deletes its folder (after a confirmation in the UI that suggests exporting

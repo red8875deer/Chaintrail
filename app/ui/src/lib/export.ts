@@ -136,6 +136,9 @@ export function settingsText(view: AnyTrace): string {
     );
   else if (c.continuedFrom) parts.push(`continued from the trace of ${c.continuedFrom}`);
   if (c.mixedIn) parts.push(`funds already mixed in ${c.mixedIn}`);
+  const asOf = t.source.view.report.config.as_of_height;
+  if (asOf !== null && asOf !== undefined)
+    parts.push(`as of block ${asOf}: later transactions ignored (address activity, contract checks and labels current when run)`);
   return parts.join("; ");
 }
 

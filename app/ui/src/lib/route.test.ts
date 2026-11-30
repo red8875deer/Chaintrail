@@ -25,6 +25,16 @@ describe("trace links", () => {
   });
 });
 
+describe("traces as of a block", () => {
+  it("are other traces than the same seed on today's chain", () => {
+    const p = { txid: "a".repeat(64), direction: "forward" as const, run: true };
+    expect(sameTrace(p, { ...p, asOf: 900_000 })).toBe(false);
+    expect(sameTrace({ ...p, asOf: 900_000 }, { ...p, asOf: 900_000, run: false })).toBe(true);
+    const r = parseRoute(href({ page: "trace", params: { ...p, asOf: 900_000 } }));
+    expect(r.page === "trace" && r.params?.asOf).toBe(900_000);
+  });
+});
+
 describe("continuations keep the whole trail", () => {
   it("adds the current seed to the chain it continued", () => {
     expect(continuationTrail({ seed: `${T}:1`, config: { continued_from: null } })).toBe(`${T}:1`);

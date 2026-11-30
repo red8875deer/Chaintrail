@@ -22,6 +22,8 @@ export interface TraceParams {
   mixed?: string;
   /** Continuing an earlier trace: its seed, for the record. */
   from?: string;
+  /** Trace as the chain stood at this block (later spends ignored). */
+  asOf?: number;
   /** Start the trace immediately. */
   run?: boolean;
 }
@@ -50,6 +52,8 @@ export interface AccountTraceParams {
   mixed?: string;
   /** Continuing an earlier trace: its seed, for the record. */
   from?: string;
+  /** Trace as the chain stood at this block (later movements ignored). */
+  asOf?: number;
   run?: boolean;
 }
 
@@ -115,6 +119,7 @@ export function parseRoute(hash: string): Route {
         share: share && /^\d+$/.test(share) ? share : undefined,
         mixed: q.get("mixed") ?? undefined,
         from: q.get("from") ?? undefined,
+        asOf: num("asof"),
         run: q.get("run") === "1",
       },
     };
@@ -149,6 +154,7 @@ export function parseRoute(hash: string): Route {
           share: num("share"),
           mixed: q.get("mixed") ?? undefined,
           from: q.get("from") ?? undefined,
+          asOf: num("asof"),
           run: q.get("run") === "1",
         },
       };
@@ -187,6 +193,7 @@ export function href(route: Route): string {
       if (p.share !== undefined) q.set("share", String(p.share));
       if (p.mixed) q.set("mixed", p.mixed);
       if (p.from) q.set("from", p.from);
+      if (p.asOf !== undefined) q.set("asof", String(p.asOf));
       if (p.run) q.set("run", "1");
       return `#/trace?${q.toString()}`;
     }
@@ -208,6 +215,7 @@ export function href(route: Route): string {
       if (p.share) q.set("share", p.share);
       if (p.mixed) q.set("mixed", p.mixed);
       if (p.from) q.set("from", p.from);
+      if (p.asOf !== undefined) q.set("asof", String(p.asOf));
       if (p.run) q.set("run", "1");
       return `#/trace?${q.toString()}`;
     }
@@ -235,6 +243,7 @@ export function sameAccountTrace(a: AccountTraceParams, b: AccountTraceParams): 
       p.checkAddresses === false ? "0" : "",
       p.share ?? "",
       p.mixed ?? "",
+      p.asOf ?? "",
     ].join("|");
   return key(a) === key(b);
 }
@@ -304,6 +313,7 @@ export function sameTrace(a: TraceParams, b: TraceParams): boolean {
       p.checkAddresses === false ? "0" : "",
       p.share ?? "",
       p.mixed ?? "",
+      p.asOf ?? "",
     ].join("|");
   return key(a) === key(b);
 }

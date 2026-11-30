@@ -87,10 +87,15 @@ function typed(units: string | number, decimals: number): string {
 }
 
 /**
- * The trace page that runs a saved trace again with today's data and the same settings. The
- * new result is a new trace: the saved one stays as it was.
+ * The trace page that runs a saved trace again with the same settings: with today's data, or
+ * with `asOf`, as the chain stood at that block (the saved trace's recorded tip: later
+ * transactions are ignored). The new result is a new trace: the saved one stays as it was.
  */
-export function rerunRoute(entry: CaseTraceEntry, request: TraceRequest | AccountTraceRequest): Route | null {
+export function rerunRoute(
+  entry: CaseTraceEntry,
+  request: TraceRequest | AccountTraceRequest,
+  asOf?: number,
+): Route | null {
   if (entry.kind === "bitcoin") {
     const r = request as TraceRequest;
     if (!r.txid) return null;
@@ -108,6 +113,7 @@ export function rerunRoute(entry: CaseTraceEntry, request: TraceRequest | Accoun
         share: r.share_sats ?? undefined,
         mixed: r.mixed_in ?? undefined,
         from: r.continued_from ?? undefined,
+        asOf,
         run: true,
       },
     };
@@ -132,6 +138,7 @@ export function rerunRoute(entry: CaseTraceEntry, request: TraceRequest | Accoun
       share: r.share_units ?? undefined,
       mixed: r.mixed_in ?? undefined,
       from: r.continued_from ?? undefined,
+      asOf,
       run: true,
     },
   };
