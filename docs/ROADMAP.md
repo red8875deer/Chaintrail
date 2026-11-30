@@ -68,6 +68,12 @@ Dates are not committed; quality is.
 - [x] Third correctness audit fixes: labelled perpetrator wallets followed however busy; Whirlpool Tx0 (premix = mixer lead, change followed); Wasabi 1.x mixing levels; postmix merges and chip splits not called CoinJoins; whole-transaction starts check their outputs as endpoints; service and backward continuations carry the right share and mixing; oversized share or minimum refused; small branches listed with their coins; unconfirmed funds at rest are inferences
 - [x] Third UI audit fixes: left-to-right kept when routes are revealed (block shift); backward wording for sources; label-named nodes ringed; selecting never toggles off; notice and tools outside the graph; actions at the top of the details card; Back restores the view and reuses the trace; labelled exposure in the summary; "+X BTC hidden" on nodes; level labels on steep lines; CSV lists every transfer into an endpoint
 - [x] Second UI audit fixes: records block lists every deposit; fees and unfollowed small branches shown apart (re-run with a lower minimum offered at 5%+); continuations name their source trace; router takes the least-crossing curve; "(N tx)" labels with fan stubs sized to fit; dimmed labels keep 3:1 contrast; busy notice before large redraws; start node never cut in half
+- [x] System audit fixes (2026-11-30): Bitcoin cache final only 6 blocks deep (schema 3); Tron replays keep
+      the block order of the history (an outflow had been replayed before the inflow that funded it); Safe
+      multisigs followed as wallets; a share of 0 refused everywhere (it had traced the whole output or
+      transfer); repeated page cursors stop a history; file work off the async workers (the desktop label
+      write froze the window); atomic writes unique per call and synced; CLI amounts read as the forms
+      read them; built-in packs name their file
 - [x] Exports: report JSON, leads CSV, graph PNG
 - [x] Mock mode with recorded data; UI unit tests; browser checks with Playwright
 - [x] Release workflow for Windows / macOS / Linux installers (unsigned for now)
