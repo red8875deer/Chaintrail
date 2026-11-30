@@ -241,7 +241,8 @@ pub struct PackRef {
     pub labels: usize,
     /// "built-in", "user" (the user's labels folder) or "extra" (a folder given at start).
     pub origin: String,
-    /// The pack's file name (never its folder: case files and reports may be shared).
+    /// The pack's file name (never its folder: case files and reports may be shared); for a
+    /// built-in pack, its file in `data/labels`.
     pub file: Option<String>,
     /// SHA3-256 of the pack file.
     pub digest: String,

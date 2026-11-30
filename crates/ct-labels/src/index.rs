@@ -46,6 +46,9 @@ pub struct PackSummary {
     pub labels: usize,
     /// Where it was loaded from: "built-in" or a file path.
     pub origin: String,
+    /// The pack's file name, never its folder (built-in packs: their file in `data/labels`);
+    /// `None` for a pack added without a file ([`LabelIndex::add_pack`]).
+    pub file: Option<String>,
     /// SHA3-256 of the pack file (lowercase hex): which version of the pack was used. Anyone
     /// can check it against the file (`openssl dgst -sha3-256 <file>`). A pack added without
     /// its file ([`LabelIndex::add_pack`]) is hashed as [`PackFile::to_toml`] writes it.
@@ -86,7 +89,7 @@ impl LabelIndex {
     /// downloaded OFAC list replaces the built-in snapshot).
     pub fn add_pack(&mut self, pack: PackFile, origin: &str) -> Result<usize, LabelError> {
         let digest = sha3_hex(pack.to_toml().as_bytes());
-        self.insert(pack, origin, digest)
+        self.insert(pack, origin, digest, None)
     }
 
     /// Parse a pack file's text and add it ([`Self::add_pack`]), recording the file's digest.
@@ -97,7 +100,10 @@ impl LabelIndex {
         origin: &str,
     ) -> Result<usize, LabelError> {
         let pack = PackFile::parse(text, name_for_errors)?;
-        self.insert(pack, origin, sha3_hex(text.as_bytes()))
+        let file = Path::new(name_for_errors)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        self.insert(pack, origin, sha3_hex(text.as_bytes()), file)
     }
 
     fn insert(
@@ -105,6 +111,7 @@ impl LabelIndex {
         pack: PackFile,
         origin: &str,
         digest: String,
+        file: Option<String>,
     ) -> Result<usize, LabelError> {
         let labels = pack.labels()?;
         let id = pack.pack.id.clone();
@@ -136,6 +143,7 @@ impl LabelIndex {
             meta: pack.pack,
             labels: count,
             origin: origin.to_string(),
+            file,
             digest,
         });
         Ok(count)

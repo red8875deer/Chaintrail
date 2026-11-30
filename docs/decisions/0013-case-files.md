@@ -59,7 +59,7 @@ edited.
 chain's data source, whether the local cache was used, the **chain tip when the trace
 finished** (nothing it read is in a later block) and the **label data**: each pack's id,
 date, label count, origin (built-in, user or extra folder; file name only, never a path, as
-case files and reports may be shared) and the **SHA3-256 of the pack file**, plus one digest
+case files and reports may be shared; a built-in pack names its file in `data/labels`) and the **SHA3-256 of the pack file**, plus one digest
 over all packs. Anyone can check a pack's digest against its file (`openssl dgst -sha3-256`),
 and the overall digest tells two label sets apart. Exports (JSON, CSV, PNG) take these from
 the trace's record, not from the app's state at export time.

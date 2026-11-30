@@ -262,9 +262,21 @@ fn label_packs(service: State<'_, AppService>, req: Empty) -> Vec<PackView> {
     service.label_packs()
 }
 
+/// Runs service work that reads and writes files (and may wait for another window's lock)
+/// on the blocking thread pool, so neither the window nor the async workers wait for it.
+async fn blocking<T: Send + 'static>(
+    app: tauri::AppHandle,
+    work: impl FnOnce(&AppService) -> Res<T> + Send + 'static,
+) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppService>()))
+        .await
+        .map_err(|e| ServiceError::internal(format!("the request stopped unexpectedly: {e}")))?
+}
+
+/// Writes the user's labels and reloads every pack: off the main thread.
 #[tauri::command]
-fn label_add(service: State<'_, AppService>, req: AddLabelRequest) -> Res<Vec<LabelView>> {
-    service.label_add(req)
+async fn label_add(app: tauri::AppHandle, req: AddLabelRequest) -> Res<Vec<LabelView>> {
+    blocking(app, move |s| s.label_add(req)).await
 }
 
 #[tauri::command]
@@ -273,8 +285,8 @@ async fn update_ofac(service: State<'_, AppService>, req: Empty) -> Res<OfacUpda
     service.update_ofac().await
 }
 
-// Case files (ADR-0013). Async, so reading and writing a large saved trace never holds up
-// the window.
+// Case files (ADR-0013). Run on the blocking pool, so reading and writing a large saved
+// trace (or waiting for another window's lock) never holds up the window or other commands.
 use ct_service::cases::{
     CaseAddTraceRequest, CaseAnnotateRequest, CaseCreateRequest, CaseExport, CaseFile,
     CaseIdRequest, CaseImportRequest, CaseListView, CaseTraceRequest, CaseTraceView,
@@ -282,73 +294,64 @@ use ct_service::cases::{
 };
 
 #[tauri::command]
-async fn case_list(service: State<'_, AppService>, req: Empty) -> Res<CaseListView> {
+async fn case_list(app: tauri::AppHandle, req: Empty) -> Res<CaseListView> {
     let _ = req;
-    service.case_list()
+    blocking(app, |s| s.case_list()).await
 }
 
 #[tauri::command]
-async fn case_create(service: State<'_, AppService>, req: CaseCreateRequest) -> Res<CaseFile> {
-    service.case_create(req)
+async fn case_create(app: tauri::AppHandle, req: CaseCreateRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_create(req)).await
 }
 
 #[tauri::command]
-async fn case_get(service: State<'_, AppService>, req: CaseIdRequest) -> Res<CaseFile> {
-    service.case_get(req)
+async fn case_get(app: tauri::AppHandle, req: CaseIdRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_get(req)).await
 }
 
 #[tauri::command]
-async fn case_update(service: State<'_, AppService>, req: CaseUpdateRequest) -> Res<CaseFile> {
-    service.case_update(req)
+async fn case_update(app: tauri::AppHandle, req: CaseUpdateRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_update(req)).await
 }
 
 #[tauri::command]
-async fn case_delete(service: State<'_, AppService>, req: CaseIdRequest) -> Res<()> {
-    service.case_delete(req)
+async fn case_delete(app: tauri::AppHandle, req: CaseIdRequest) -> Res<()> {
+    blocking(app, move |s| s.case_delete(req)).await
 }
 
 #[tauri::command]
-async fn case_add_trace(
-    service: State<'_, AppService>,
-    req: CaseAddTraceRequest,
-) -> Res<CaseFile> {
-    service.case_add_trace(req)
+async fn case_add_trace(app: tauri::AppHandle, req: CaseAddTraceRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_add_trace(req)).await
 }
 
 #[tauri::command]
-async fn case_trace(service: State<'_, AppService>, req: CaseTraceRequest) -> Res<CaseTraceView> {
-    service.case_trace(req)
+async fn case_trace(app: tauri::AppHandle, req: CaseTraceRequest) -> Res<CaseTraceView> {
+    blocking(app, move |s| s.case_trace(req)).await
 }
 
 #[tauri::command]
-async fn case_update_trace(
-    service: State<'_, AppService>,
-    req: CaseUpdateTraceRequest,
-) -> Res<CaseFile> {
-    service.case_update_trace(req)
+async fn case_update_trace(app: tauri::AppHandle, req: CaseUpdateTraceRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_update_trace(req)).await
 }
 
 #[tauri::command]
-async fn case_remove_trace(
-    service: State<'_, AppService>,
-    req: CaseTraceRequest,
-) -> Res<CaseFile> {
-    service.case_remove_trace(req)
+async fn case_remove_trace(app: tauri::AppHandle, req: CaseTraceRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_remove_trace(req)).await
 }
 
 #[tauri::command]
-async fn case_annotate(service: State<'_, AppService>, req: CaseAnnotateRequest) -> Res<CaseFile> {
-    service.case_annotate(req)
+async fn case_annotate(app: tauri::AppHandle, req: CaseAnnotateRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_annotate(req)).await
 }
 
 #[tauri::command]
-async fn case_export(service: State<'_, AppService>, req: CaseIdRequest) -> Res<CaseExport> {
-    service.case_export(req)
+async fn case_export(app: tauri::AppHandle, req: CaseIdRequest) -> Res<CaseExport> {
+    blocking(app, move |s| s.case_export(req)).await
 }
 
 #[tauri::command]
-async fn case_import(service: State<'_, AppService>, req: CaseImportRequest) -> Res<CaseFile> {
-    service.case_import(req)
+async fn case_import(app: tauri::AppHandle, req: CaseImportRequest) -> Res<CaseFile> {
+    blocking(app, move |s| s.case_import(req)).await
 }
 
 /// An export to save: the suggested file name and its bytes.
@@ -371,11 +374,14 @@ struct CaseSaveRequest {
 #[tauri::command]
 async fn save_case_export(
     app: tauri::AppHandle,
-    service: State<'_, AppService>,
     req: CaseSaveRequest,
 ) -> Result<Option<String>, ServiceError> {
-    let bundle = service.case_export(CaseIdRequest { id: req.id })?;
-    let json = serde_json::to_vec(&bundle).map_err(|e| ServiceError::internal(e.to_string()))?;
+    let id = req.id;
+    let json = blocking(app.clone(), move |s| {
+        let bundle = s.case_export(CaseIdRequest { id })?;
+        serde_json::to_vec(&bundle).map_err(|e| ServiceError::internal(e.to_string()))
+    })
+    .await?;
     let name = std::path::Path::new(&req.name)
         .file_name()
         .and_then(|n| n.to_str())

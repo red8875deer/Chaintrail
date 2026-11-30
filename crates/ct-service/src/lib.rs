@@ -388,7 +388,8 @@ impl AppService {
             max_txs: req.max_txs.unwrap_or(defaults.max_txs).clamp(1, 5_000),
             min_amount: req.min_sats,
             check_addresses: req.check_addresses.unwrap_or(true),
-            seed_share: req.share_sats.filter(|s| *s > 0),
+            // A share of 0 is passed on (and refused), never read as "the whole output".
+            seed_share: req.share_sats,
             mixed_in: req.mixed_in.as_deref().map(normalize_txid).transpose()?,
             continued_from: req
                 .continued_from
@@ -605,7 +606,8 @@ impl AppService {
             min_amount: units(&req.min_units, "The minimum")?,
             rule: req.rule.unwrap_or_default(),
             check_addresses: req.check_addresses.unwrap_or(true),
-            seed_share: units(&req.share_units, "The share to follow")?.filter(|s| *s > 0),
+            // A share of 0 is passed on (and refused), never read as "the whole transfer".
+            seed_share: units(&req.share_units, "The share to follow")?,
             mixed_in: req
                 .mixed_in
                 .as_deref()
@@ -692,11 +694,9 @@ impl AppService {
                             "extra"
                         }
                         .to_string(),
-                        file: if builtin {
-                            None
-                        } else {
-                            path.file_name().map(|n| n.to_string_lossy().into_owned())
-                        },
+                        // Built-in packs name their file in data/labels, so their digest
+                        // can be checked against the published file.
+                        file: p.file.clone(),
                         digest: p.digest.clone(),
                     }
                 })
@@ -1335,7 +1335,19 @@ mod tests {
             .iter()
             .find(|p| p.origin == "built-in")
             .unwrap();
-        assert!(builtin.file.is_none() && builtin.digest.len() == 64);
+        // A built-in pack names its file in data/labels, whose digest it records.
+        let file = builtin
+            .file
+            .as_deref()
+            .expect("built-in packs name their file");
+        assert!(!file.contains('/') && file.ends_with(".toml"), "{file}");
+        let text = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data/labels")
+                .join(file),
+        )
+        .unwrap();
+        assert_eq!(builtin.digest, ct_labels::sha3_hex(&text));
         assert_eq!(d.labels.packs.len(), s.label_packs().len());
         // A saved trace reads back as it was written.
         let json = serde_json::to_value(&t).unwrap();
