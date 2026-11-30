@@ -131,6 +131,12 @@ function SavedTrace({ saved }: { saved: Saved }) {
         restore={restore}
         canvasEmpty={null}
         canvasRunning={null}
+        report={{
+          heading: `Saved trace ${entry.id}: ${entry.title}`,
+          caseTitle: saved.case_title,
+          savedAt: entry.saved_at,
+          traceNote: entry.note,
+        }}
         header={
           <NoteEditor
             label="Note on this trace"

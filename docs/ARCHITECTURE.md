@@ -48,7 +48,7 @@ warehouse, then cluster the whole chain). Instead ChainTrail **fetches on demand
 | `ct-labels` | done: pack format, OFAC importer, built-in packs from `data/labels` | The tracing engine (see [TRACING.md](TRACING.md)). |
 | `ct-service` | done | `AppService`: every UI command; request/response views (`views.rs`); case files (`cases.rs`, ADR-0013); each trace's record of what it was made with (`TraceData`). |
 | `app/src-tauri` | done | Tauri 2 desktop shell; one command per `AppService` method; own Cargo workspace. |
-| `app/ui` | done | React + TypeScript + Cytoscape UI; `src/api/types.ts` mirrors `views.rs`; `?mock=1` uses `fixtures/`. Draws a readable display graph built from the report graph (`lib/graph.ts`, ADR-0011). Bitcoin and Ethereum/Tron traces go through one model (`lib/model.ts`: BigInt amounts with their asset and seed equivalent; swaps as their own node) into the same board (`components/TraceBoard.tsx`). Ethereum/Tron fixtures are synthetic for now (`fixtures/synthetic-*.json`). |
+| `app/ui` | done | React + TypeScript + Cytoscape UI; `src/api/types.ts` mirrors `views.rs`; `?mock=1` uses `fixtures/`. Draws a readable display graph built from the report graph (`lib/graph.ts`, ADR-0011). Bitcoin and Ethereum/Tron traces go through one model (`lib/model.ts`: BigInt amounts with their asset and seed equivalent; swaps as their own node) into the same board (`components/TraceBoard.tsx`) and every export: JSON, CSV, PNG and the PDF report of a trace or a whole case (`lib/report.ts`, `lib/pdf.ts`, ADR-0014). Ethereum/Tron fixtures are synthetic for now (`fixtures/synthetic-*.json`). |
 
 ## Data model
 

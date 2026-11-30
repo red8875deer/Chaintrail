@@ -20,6 +20,8 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
-    chunkSizeWarningLimit: 1200,
+    // The PDF report's chunk (pdf-lib, its font kit and the fonts, about 1.3 MB) loads only
+    // when a report is made; the app's own code stays under 1.2 MB.
+    chunkSizeWarningLimit: 1400,
   },
 });

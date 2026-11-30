@@ -14,7 +14,7 @@ These components are used unmodified under the Mozilla Public License 2.0. Their
 - selectors 0.38.0: https://crates.io/crates/selectors/0.38.0 (https://github.com/servo/stylo)
 - selectors 0.41.0: https://crates.io/crates/selectors/0.41.0 (https://github.com/servo/stylo)
 
-## Components (524)
+## Components (530)
 
 | Component | Version | Licence | Source | Licence texts |
 |---|---|---|---|---|
@@ -536,12 +536,18 @@ These components are used unmodified under the Mozilla Public License 2.0. Their
 | npm package: @dagrejs/graphlib | 4.0.6 | MIT | https://www.npmjs.com/package/@dagrejs/graphlib/v/4.0.6 | [25add1a0136a](#t-25add1a0136a) |
 | npm package: @fontsource/atkinson-hyperlegible-mono | 5.3.0 | OFL-1.1 | https://www.npmjs.com/package/@fontsource/atkinson-hyperlegible-mono/v/5.3.0 | [6bbb08ef25df](#t-6bbb08ef25df) |
 | npm package: @fontsource/atkinson-hyperlegible-next | 5.3.0 | OFL-1.1 | https://www.npmjs.com/package/@fontsource/atkinson-hyperlegible-next/v/5.3.0 | [be90cb181079](#t-be90cb181079) |
+| npm package: @pdf-lib/fontkit | 1.1.1 | MIT | https://www.npmjs.com/package/@pdf-lib/fontkit/v/1.1.1 | none in the package: used under MIT, copyright its authors; standard text [30fefc3a7d6a](#t-30fefc3a7d6a) |
+| npm package: @pdf-lib/standard-fonts | 1.0.0 | MIT | https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0 | [425f37cebf9e](#t-425f37cebf9e) |
+| npm package: @pdf-lib/upng | 1.0.1 | MIT | https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1 | [ba8b485276d2](#t-ba8b485276d2) |
 | npm package: @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT | https://www.npmjs.com/package/@tauri-apps/api/v/2.12.5 | [4bf96504d6e8](#t-4bf96504d6e8), [89ff9689dcf9](#t-89ff9689dcf9) |
 | npm package: cytoscape | 3.35.0 | MIT | https://www.npmjs.com/package/cytoscape/v/3.35.0 | [eb319c6e6f23](#t-eb319c6e6f23), [d4317f690ad0](#t-d4317f690ad0) |
 | npm package: cytoscape-dagre | 4.1.0 | MIT | https://www.npmjs.com/package/cytoscape-dagre/v/4.1.0 | [742203622746](#t-742203622746) |
+| npm package: pako | 1.0.11 | (MIT AND Zlib) | https://www.npmjs.com/package/pako/v/1.0.11 | [9bce71206bb1](#t-9bce71206bb1) |
+| npm package: pdf-lib | 1.17.1 | MIT | https://www.npmjs.com/package/pdf-lib/v/1.17.1 | [d27c33d1aef0](#t-d27c33d1aef0) |
 | npm package: react | 19.3.1 | MIT | https://www.npmjs.com/package/react/v/19.3.1 | [cf9b17822d1f](#t-cf9b17822d1f) |
 | npm package: react-dom | 19.3.1 | MIT | https://www.npmjs.com/package/react-dom/v/19.3.1 | [cf9b17822d1f](#t-cf9b17822d1f) |
 | npm package: scheduler | 0.28.0 | MIT | https://www.npmjs.com/package/scheduler/v/0.28.0 | [cf9b17822d1f](#t-cf9b17822d1f) |
+| npm package: tslib | 1.14.1 | 0BSD | https://www.npmjs.com/package/tslib/v/1.14.1 | [0e8d2550baea](#t-0e8d2550baea) |
 
 ## Licence texts
 
@@ -776,6 +782,64 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
+<a id="t-425f37cebf9e"></a>
+### LICENSE.md (425f37cebf9e)
+
+Used by: @pdf-lib/standard-fonts 1.0.0
+
+```text
+MIT License
+
+Copyright (c) 2018 Andrew Dillon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+<a id="t-ba8b485276d2"></a>
+### LICENSE (ba8b485276d2)
+
+Used by: @pdf-lib/upng 1.0.1
+
+```text
+MIT License
+
+Copyright (c) 2017 Photopea
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 <a id="t-a21c914647d3"></a>
 ### LICENSE-0BSD (a21c914647d3)
 
@@ -1008,7 +1072,7 @@ limitations under the License.
 <a id="t-30fefc3a7d6a"></a>
 ### LICENSE-MIT (30fefc3a7d6a)
 
-Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, atomic-waker 1.1.2, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.19.2, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, fastrand 2.5.0, itoa 1.0.19, lazy_static 1.5.1, num_enum 0.7.6, num_enum_derive 0.7.6, once_cell 1.21.4, pin-project-lite 0.2.18, portable-atomic 1.15.0, portable-atomic-util 0.2.8, proc-macro-crate 1.3.1, proc-macro-crate 2.0.2, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.29.1, serde_json 1.0.154, serde_repr 0.1.21, servo_arc 0.4.3, servo_arc 0.5.0, simd_cesu8 1.2.0, syn 1.0.109, syn 2.0.119, syn 3.0.10, system-deps 6.2.2, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23, block2 0.6.2 (standard text), dlopen2 0.8.2 (standard text), dlopen2_derive 0.4.3 (standard text), objc2 0.6.5 (standard text), objc2-encode 4.1.0 (standard text), objc2-foundation 0.3.2 (standard text), rsqlite-vfs 0.1.1 (standard text), webview2-com 0.39.1 (standard text), webview2-com-macros 0.8.1 (standard text), webview2-com-sys 0.39.1 (standard text)
+Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, atomic-waker 1.1.2, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.19.2, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, fastrand 2.5.0, itoa 1.0.19, lazy_static 1.5.1, num_enum 0.7.6, num_enum_derive 0.7.6, once_cell 1.21.4, pin-project-lite 0.2.18, portable-atomic 1.15.0, portable-atomic-util 0.2.8, proc-macro-crate 1.3.1, proc-macro-crate 2.0.2, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustc-hash 2.1.3, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde-untagged 0.1.9, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.29.1, serde_json 1.0.154, serde_repr 0.1.21, servo_arc 0.4.3, servo_arc 0.5.0, simd_cesu8 1.2.0, syn 1.0.109, syn 2.0.119, syn 3.0.10, system-deps 6.2.2, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, typeid 1.0.3, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23, block2 0.6.2 (standard text), dlopen2 0.8.2 (standard text), dlopen2_derive 0.4.3 (standard text), objc2 0.6.5 (standard text), objc2-encode 4.1.0 (standard text), objc2-foundation 0.3.2 (standard text), rsqlite-vfs 0.1.1 (standard text), webview2-com 0.39.1 (standard text), webview2-com-macros 0.8.1 (standard text), webview2-com-sys 0.39.1 (standard text), @pdf-lib/fontkit 1.1.1 (standard text)
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -11601,6 +11665,64 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
+<a id="t-9bce71206bb1"></a>
+### LICENSE (9bce71206bb1)
+
+Used by: pako 1.0.11
+
+```text
+(The MIT License)
+
+Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+<a id="t-d27c33d1aef0"></a>
+### LICENSE.md (d27c33d1aef0)
+
+Used by: pdf-lib 1.17.1
+
+```text
+MIT License
+
+Copyright (c) 2019 Andrew Dillon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 <a id="t-ec5d7c323662"></a>
 ### LICENSE (ec5d7c323662)
 
@@ -16157,6 +16279,26 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+<a id="t-0e8d2550baea"></a>
+### LICENSE.txt (0e8d2550baea)
+
+Used by: tslib 1.14.1
+
+```text
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 ```
 
 <a id="t-db11fec99467"></a>

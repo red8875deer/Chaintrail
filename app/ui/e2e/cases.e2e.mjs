@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Browser checks of case files in mock mode (no network): a trace is saved into a new case
 // with a note, a note is written on an address, the saved trace reopens as saved (with what
-// was on screen and its record), the case page lists it all, and a saved trace runs again
-// from its own settings. Run after `npm run build`:  npm run e2e
+// was on screen and its record), the case page lists it all, PDF reports of the saved trace
+// and of the whole case are made, and a saved trace runs again from its own settings. Run after `npm run build`:  npm run e2e
 
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFile, writeFile } from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
 import { chromium } from "playwright";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,6 +81,18 @@ try {
   check((await page.inputValue(".side-scroll .note-editor textarea")) === "Affidavit trail", "the trace note is kept");
   check((await page.textContent(".own-note-text")) === "FBI Subject Address", "the address note shows on the saved trace");
 
+  // The report of the saved trace: a PDF that loads, with its pages numbered.
+  const pdfOf = async (button) => {
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.getByRole("button", { name: button }).click()]);
+    const bytes = await readFile(await dl.path());
+    // CT_E2E_PDF_DIR=<folder> keeps the reports, to read them (e.g. with pdftotext).
+    if (process.env.CT_E2E_PDF_DIR) await writeFile(join(process.env.CT_E2E_PDF_DIR, dl.suggestedFilename()), bytes);
+    return { name: dl.suggestedFilename(), bytes, doc: await PDFDocument.load(bytes) };
+  };
+  const tracePdf = await pdfOf("Save report (PDF)");
+  check(tracePdf.name.endsWith(".pdf") && tracePdf.bytes.subarray(0, 5).toString() === "%PDF-", "a saved trace saves a PDF report");
+  check(tracePdf.doc.getPageCount() >= 2 && tracePdf.doc.getTitle() === "Trace report", "the trace report has its pages and title");
+
   // The case page lists the trace and the note; case notes save.
   await page.getByRole("link", { name: /^Case: Colonial/ }).first().click();
   await page.waitForSelector(".case-trace", { timeout: 5000 });
@@ -90,6 +104,9 @@ try {
   await page.reload();
   await page.waitForSelector(".case-trace", { timeout: 5000 });
   check((await page.inputValue(".note-editor textarea")).includes("Records asked"), "case notes are kept");
+  const casePdf = await pdfOf("Report (PDF)");
+  check(casePdf.name.startsWith("chaintrail-case-") && casePdf.doc.getPageCount() >= 3, "the case saves a PDF report with every trace");
+  check(casePdf.doc.getTitle() === "Case report: Colonial Pipeline ransom", "the case report is titled with the case");
 
   // Run again: the live trace page with the saved settings (6 hops), started at once.
   await page.getByRole("link", { name: "Run again with current data" }).click();

@@ -87,6 +87,16 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
       setError(asServiceError(e));
     }
   };
+  const reportPdf = async () => {
+    setExportNote("Making the report…");
+    try {
+      const { exportCasePdf } = await import("../lib/pdfExport");
+      setExportNote(await exportCasePdf(file));
+    } catch (e) {
+      setExportNote("");
+      setError(asServiceError(e));
+    }
+  };
   const remove = async () => {
     setError(null);
     try {
@@ -147,6 +157,14 @@ function CaseBody({ file, reload }: { file: CaseFile; reload: () => Promise<Case
           <div className="actions">
             <button type="button" className="btn" onClick={() => void exportCase()}>
               Export case file
+            </button>
+            <button
+              type="button"
+              className="btn"
+              title="A report to read and file: the case notes, every saved trace as it was found, and the notes on addresses and transactions"
+              onClick={() => void reportPdf()}
+            >
+              Report (PDF)
             </button>
             <button type="button" className="btn subtle" onClick={() => setDeleting(true)}>
               Delete case…
