@@ -4,10 +4,10 @@
 Bitcoin, Ethereum and Tron, see where they end up (exchanges, mixers, bridges, DeFi
 protocols, sanctioned wallets), and get a list of leads instead of a wall of wallet IDs.
 
-> Status: early development. Bitcoin tracing with address labels, an interactive graph and a
-> desktop app (Phases 1–3); Ethereum and Tron tracing, with tokens, swaps and selectable
-> allocation rules (Phase 4, not yet released). Not yet ready to rely on for real
-> investigations: verify every lead.
+> Status: early development. Bitcoin, Ethereum and Tron tracing with address labels, an
+> interactive graph and a desktop app; tokens, swaps and selectable allocation rules on
+> Ethereum and Tron; case files with notes, and reports as PDF, CSV, JSON and PNG. Not yet
+> ready to rely on for real investigations: verify every lead.
 > See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Goals
@@ -25,9 +25,9 @@ protocols, sanctioned wallets), and get a list of leads instead of a wall of wal
 
 | Chain    | Assets traced                         | Status                         |
 |----------|---------------------------------------|--------------------------------|
-| Bitcoin  | BTC                                   | available (0.1)                |
-| Ethereum | ETH, USDT, USDC (and any ERC-20)      | available (0.2)                |
-| Tron     | TRX, USDT (and any TRC-20)            | available (0.2)                |
+| Bitcoin  | BTC                                   | available (0.3)                |
+| Ethereum | ETH, USDT, USDC (and any ERC-20)      | available (0.3)                |
+| Tron     | TRX, USDT (and any TRC-20)            | available (0.3)                |
 
 Why these: they carry most of the value in fraud, scam and ransomware cases, and each one
 has a free data source. See [docs/decisions](docs/decisions) for the reasoning.

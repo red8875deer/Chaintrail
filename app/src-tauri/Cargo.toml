@@ -1,6 +1,6 @@
 [package]
 name = "chaintrail-app"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ serde_json = "1"
 ct-service = { path = "../../crates/ct-service" }
 ct-trace = { path = "../../crates/ct-trace" }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
-ct-store = { version = "0.2.0", path = "../../crates/ct-store" }
+ct-store = { version = "0.3.0", path = "../../crates/ct-store" }
 tracing = "0.1.44"
 tauri-plugin-dialog = "2"
 

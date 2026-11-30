@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-ct-core = { version = "0.2.0", path = "../ct-core" }
+ct-core = { version = "0.3.0", path = "../ct-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [lints]
