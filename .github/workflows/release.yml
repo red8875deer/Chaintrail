@@ -43,13 +43,24 @@ jobs:
             if [ "$id" != "$ids" ]; then
               echo "::warning::Several draft releases for $tag ($ids): the installers go to $id (the oldest); delete the others."
             fi
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f target_commitish="$GITHUB_SHA" > /dev/null
+            # The tag is sent again: a draft updated without it loses it (GitHub gives it an
+            # "untagged-…" name, which publishing would turn into a tag).
+            got=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              --jq '"\(.id) \(.draft) \(.tag_name) \(.target_commitish)"')
             echo "Filling the existing draft release $id for $tag (now at $GITHUB_SHA)."
           else
-            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            got=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="ChainTrail $tag" \
-              -F draft=true -F prerelease=true -f body="$BODY" --jq .id)
+              -F draft=true -F prerelease=true -f body="$BODY" \
+              --jq '"\(.id) \(.draft) \(.tag_name) \(.target_commitish)"')
+            id=${got%% *}
             echo "Made the draft release $id for $tag at $GITHUB_SHA."
+          fi
+          # Publishing must tag the commit built, with the version's tag: check what GitHub kept.
+          if [ "$got" != "$id true $tag $GITHUB_SHA" ]; then
+            echo "::error::Draft release $id is not as expected: got \"$got\", wanted \"$id true $tag $GITHUB_SHA\"."
+            exit 1
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
