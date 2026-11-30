@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait = "0.1.92"
-ct-core = { version = "0.2.0", path = "../ct-core" }
+ct-core = { version = "0.3.0", path = "../ct-core" }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 reqwest = { version = "0.13.5", features = ["json", "gzip"] }
 serde = { version = "1.0.229", features = ["derive"] }
