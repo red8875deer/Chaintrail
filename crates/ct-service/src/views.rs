@@ -192,6 +192,10 @@ pub struct TraceRequest {
     /// continuation gives the whole chain from the first trace, " > " between seeds.
     #[serde(default)]
     pub continued_from: Option<String>,
+    /// Trace as the chain stood at this block (a saved trace re-run at its recorded tip):
+    /// later spends are ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_height: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +225,10 @@ pub struct TraceData {
     /// activity can be up to the cache's lifetime older than the trace).
     pub cached: bool,
     pub labels: LabelDataView,
+    /// The trace was run as the chain stood at this block: later transactions were ignored
+    /// (address activity counts and contract checks are still today's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_height: Option<u64>,
 }
 
 /// The label data in use: one digest for all of it and each pack's own.
@@ -383,6 +391,10 @@ pub struct AccountTraceRequest {
     pub mixed_in: Option<String>,
     #[serde(default)]
     pub continued_from: Option<String>,
+    /// Trace as the chain stood at this block (a saved trace re-run at its recorded tip):
+    /// later movements are ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_height: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

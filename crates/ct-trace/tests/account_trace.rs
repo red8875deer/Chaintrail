@@ -892,6 +892,45 @@ async fn backward_goes_through_swaps() {
     assert_eq!(start[0].address, eth(1).to_string());
 }
 
+/// Re-run as of a block: movements in later blocks are left out of the history, so the funds
+/// are still held where they were.
+#[tokio::test]
+async fn as_of_a_block_later_movements_are_ignored() {
+    let p = MemoryAccount::new([
+        victim_pays(),
+        atx(
+            2,
+            105,
+            0,
+            &eth(2),
+            0,
+            &[(eth(2), eth(3), tok(), 100_000_000)],
+        ),
+    ]);
+    let as_of = |h| AccountTraceConfig {
+        as_of_height: Some(h),
+        ..fwd()
+    };
+    let r = run(&p, seed_to(2, 1), as_of(104)).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let l = &r.leads[0];
+    assert_eq!(
+        (l.kind.clone(), l.address.clone()),
+        (LeadKind::AtRest, Some(eth(2)))
+    );
+    assert_eq!(l.amount, 100_000_000);
+    assert_eq!(l.claim, Claim::Fact);
+    assert_eq!(l.title, "Funds at rest (still held as of block 104)");
+
+    let r = run(&p, seed_to(2, 1), as_of(105)).await;
+    assert_eq!(r.leads[0].address, Some(eth(3)), "{:#?}", r.leads);
+
+    let e = trace_account(&p, &NoLabels, seed_to(2, 1), as_of(99), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("after block 99"), "{e}");
+}
+
 /// A Safe multisig is a contract that holds its owners' funds like a plain address: funds
 /// are followed through it, while another contract ends the trace.
 #[tokio::test]

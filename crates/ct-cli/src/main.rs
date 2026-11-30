@@ -149,6 +149,10 @@ enum BtcCommand {
         /// Ignore all label packs (golden cases are recorded and replayed without labels).
         #[arg(long)]
         no_labels: bool,
+        /// Trace as the chain stood at this block: spends in later blocks are ignored (to
+        /// repeat a trace at the chain tip it recorded).
+        #[arg(long, value_name = "BLOCK")]
+        as_of: Option<u64>,
     },
 }
 
@@ -202,6 +206,10 @@ enum AccountCommand {
         /// Ignore all label packs (golden cases are recorded and replayed without labels).
         #[arg(long)]
         no_labels: bool,
+        /// Trace as the chain stood at this block: movements in later blocks are ignored (to
+        /// repeat a trace at the chain tip it recorded).
+        #[arg(long, value_name = "BLOCK")]
+        as_of: Option<u64>,
     },
 }
 
@@ -287,6 +295,7 @@ async fn main() -> Result<()> {
                     no_address_checks,
                     record,
                     no_labels,
+                    as_of,
                 } => {
                     let args = trace_cmd::TraceArgs {
                         txid,
@@ -298,6 +307,7 @@ async fn main() -> Result<()> {
                         min_btc,
                         no_address_checks,
                         record,
+                        as_of,
                     };
                     if no_labels {
                         trace_cmd::btc_trace(provider, &ct_trace::NoLabels, args, cli.json).await?
@@ -355,6 +365,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
             no_address_checks,
             record,
             no_labels,
+            as_of,
         } => {
             let args = account_trace_cmd::AccountTraceArgs {
                 chain,
@@ -369,6 +380,7 @@ async fn run_account(o: &Opts, chain: ct_core::Chain, cmd: AccountCommand) -> Re
                 rule,
                 no_address_checks,
                 record,
+                as_of,
             };
             if no_labels {
                 account_trace_cmd::account_trace(p, &ct_trace::NoLabels, args, o.json).await?

@@ -396,8 +396,12 @@ impl AppService {
                 .as_deref()
                 .map(normalize_trail)
                 .transpose()?,
+            as_of_height: req.as_of_height,
             ..defaults
         };
+        if let Some(h) = req.as_of_height {
+            check_as_of(h, self.provider.tip_height().await.ok())?;
+        }
         let labels = self.labels();
         let provider = ct_providers::bitcoin::Stoppable::new(self.provider.as_ref(), stop);
         let report =
@@ -411,6 +415,7 @@ impl AppService {
             tip_height: self.provider.tip_height().await.ok(),
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
+            as_of_height: req.as_of_height,
         };
         Ok(TraceView {
             report,
@@ -618,8 +623,12 @@ impl AppService {
                 .as_deref()
                 .map(|t| normalize_account_trail(chain, t))
                 .transpose()?,
+            as_of_height: req.as_of_height,
             ..defaults
         };
+        if let Some(h) = req.as_of_height {
+            check_as_of(h, provider.tip_height().await.ok())?;
+        }
         let labels = self.labels();
         let report = trace_account(provider, labels.as_ref(), seed, config, progress).await?;
         let graph = ct_trace::account::graph::build(&report);
@@ -631,6 +640,7 @@ impl AppService {
             tip_height: provider.tip_height().await.ok(),
             cached: self.cache_path.is_some(),
             labels: self.label_data(&labels),
+            as_of_height: req.as_of_height,
         };
         Ok(AccountTraceView {
             report,
@@ -810,6 +820,16 @@ impl AppService {
 const MAX_TRAIL: usize = 12;
 
 /// A chain of trace seeds separated by " > ", each normalised.
+/// A block to trace as of must exist: at or below the current tip (when the source says).
+fn check_as_of(height: u64, tip: Option<u64>) -> Result<()> {
+    match tip {
+        Some(tip) if height > tip => Err(ServiceError::invalid(format!(
+            "block {height} is not mined yet (the chain is at block {tip})"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn normalize_trail(text: &str) -> Result<String> {
     let mut parts: Vec<String> = text
         .split(" > ")
@@ -1174,6 +1194,7 @@ mod tests {
             share_units: None,
             mixed_in: None,
             continued_from: None,
+            as_of_height: None,
         };
         let t = s
             .account_trace(req(2, Some(eth(500).to_string()), 1), &mut |_| {})
@@ -1312,6 +1333,7 @@ mod tests {
                     share_sats: None,
                     mixed_in: None,
                     continued_from: None,
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )
@@ -1382,6 +1404,7 @@ mod tests {
                         "{} → 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2",
                         txid(7).to_uppercase()
                     )),
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )
@@ -1424,6 +1447,7 @@ mod tests {
                     share_sats: None,
                     mixed_in: None,
                     continued_from: None,
+                    as_of_height: None,
                 },
                 &mut |_| {},
             )

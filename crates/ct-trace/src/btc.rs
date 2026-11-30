@@ -100,6 +100,23 @@ pub async fn trace_bitcoin(
         start_addresses: HashSet::new(),
     };
     let seed_tx = t.tx(seed.txid()).await?;
+    if let Some(h) = config.as_of_height {
+        match &seed_tx.block {
+            Some(b) if b.height <= h => {}
+            Some(b) => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is in block {}, after block {h}: it did not exist yet",
+                    seed_tx.txid, b.height
+                )));
+            }
+            None => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is not confirmed: it is not in the chain as of block {h}",
+                    seed_tx.txid
+                )));
+            }
+        }
+    }
     let seed_outputs: Vec<(u32, Option<Address>, u64)> = match &seed {
         Seed::Output { vout, .. } => {
             let o = seed_tx
@@ -692,7 +709,20 @@ impl<'a> Tracer<'a> {
 
     async fn outspend(&mut self, txid: &str, vout: u32) -> Result<OutputSpend, ProviderError> {
         if !self.spends.contains_key(txid) {
-            let s = self.provider.outspends(txid).await?;
+            let mut s = self.provider.outspends(txid).await?;
+            // As of a block: a spend in a later block (or not yet confirmed) had not happened.
+            if let Some(h) = self.config.as_of_height {
+                for spend in &mut s {
+                    if spend.spent && spend.block.as_ref().is_none_or(|b| b.height > h) {
+                        *spend = OutputSpend {
+                            spent: false,
+                            spending_txid: None,
+                            spending_vin: None,
+                            block: None,
+                        };
+                    }
+                }
+            }
             self.spends.insert(txid.to_string(), s);
         }
         self.spends[txid]
@@ -1522,9 +1552,13 @@ impl<'a> Tracer<'a> {
                     } else {
                         ("Funds at rest (unspent)", Claim::Fact)
                     };
+                    let title = match self.config.as_of_height {
+                        Some(h) => format!("Funds at rest (unspent as of block {h})"),
+                        None => title.to_string(),
+                    };
                     self.add_lead(
                         LeadKind::AtRest,
-                        title.into(),
+                        title,
                         None,
                         coin.address.clone(),
                         Some(coin.txid.clone()),

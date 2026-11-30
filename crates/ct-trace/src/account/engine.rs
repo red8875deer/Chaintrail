@@ -226,6 +226,23 @@ pub async fn trace_account(
             seed.tx_hash
         )));
     }
+    if let Some(h) = config.as_of_height {
+        match &tx.block {
+            Some(b) if b.height <= h => {}
+            Some(b) => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is in block {}, after block {h}: it did not exist yet",
+                    seed.tx_hash, b.height
+                )));
+            }
+            None => {
+                return Err(ProviderError::InvalidInput(format!(
+                    "transaction {} is not confirmed: it is not in the chain as of block {h}",
+                    seed.tx_hash
+                )));
+            }
+        }
+    }
     let seed_transfers: Vec<_> = tx
         .transfers
         .iter()
@@ -505,7 +522,16 @@ impl<'a> AccountTracer<'a> {
                 .history(address, token.as_ref(), cursor.as_deref())
                 .await
                 .map_err(|e| Some(e.to_string()))?;
+            // As of a block: later movements had not happened. Pages run oldest first, so
+            // once one reaches past it, no later page is needed.
+            let as_of = self.config.as_of_height;
+            let past = |h: u64| as_of.is_some_and(|a| h > a);
+            let reached_end = page.transfers.iter().any(|t| past(t.block_height))
+                || page.fees.iter().any(|f| past(f.block_height));
             for t in page.transfers {
+                if past(t.block_height) {
+                    continue;
+                }
                 if t.from == t.to {
                     continue; // a transfer to oneself moves nothing
                 }
@@ -525,7 +551,7 @@ impl<'a> AccountTracer<'a> {
                 });
             }
             for f in page.fees {
-                if f.amount > 0 {
+                if f.amount > 0 && !past(f.block_height) {
                     events.push(HEvent {
                         pos: f.position(),
                         tx_hash: f.tx_hash,
@@ -537,6 +563,9 @@ impl<'a> AccountTracer<'a> {
             }
             if events.len() as u32 > self.config.max_history {
                 return Err(None);
+            }
+            if reached_end {
+                break;
             }
             match page.next {
                 Some(n) if seen.insert(n.clone()) => cursor = Some(n),
@@ -1025,8 +1054,10 @@ impl<'a> AccountTracer<'a> {
     async fn first_native_funder(&mut self, address: &Address) -> Option<Address> {
         self.stats.requests += 1;
         let page = self.provider.history(address, None, None).await.ok()?;
+        let as_of = self.config.as_of_height;
         page.transfers
             .into_iter()
+            .filter(|t| as_of.is_none_or(|h| t.block_height <= h))
             .filter(|t| &t.to == address && &t.from != address && t.amount.raw > 0)
             .min_by_key(|t| t.position())
             .map(|t| t.from)
@@ -1324,7 +1355,10 @@ impl<'a> AccountTracer<'a> {
         };
         self.leads.push(AccountLead {
             kind: LeadKind::AtRest,
-            title: "Funds at rest (still held)".into(),
+            title: match self.config.as_of_height {
+                Some(h) => format!("Funds at rest (still held as of block {h})"),
+                None => "Funds at rest (still held)".into(),
+            },
             category: None,
             address: Some(key.0.clone()),
             via: main.from.clone(),

@@ -78,6 +78,46 @@ async fn simple_chain_ends_at_rest() {
     assert_eq!(r.stats.fees, 10_000);
 }
 
+/// Re-run as of a block (a saved trace's recorded tip): a spend in a later block had not
+/// happened, so the funds are at rest where they were; at or after it they are followed.
+#[tokio::test]
+async fn as_of_a_block_later_spends_are_ignored() {
+    let t2 = tx(
+        &txid(2),
+        102,
+        &[(&txid(1), 0, &addr(2), BTC)],
+        &[(&addr(3), BTC - 10_000)],
+    );
+    let p = MemoryBitcoin::new([victim_payment(), t2]);
+    let seed = || Seed::Output {
+        txid: txid(1),
+        vout: 0,
+    };
+    let as_of = |h| TraceConfig {
+        as_of_height: Some(h),
+        ..forward()
+    };
+    let r = run(&p, seed(), as_of(101)).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    let l = &r.leads[0];
+    assert_eq!(l.kind, LeadKind::AtRest);
+    assert_eq!(l.address, Some(addr(2)));
+    assert_eq!(l.amount, BTC);
+    assert_eq!(l.claim, Claim::Fact);
+    assert_eq!(l.title, "Funds at rest (unspent as of block 101)");
+    assert_eq!(r.config.as_of_height, Some(101));
+
+    let r = run(&p, seed(), as_of(102)).await;
+    assert_eq!(r.leads.len(), 1, "{:#?}", r.leads);
+    assert_eq!(r.leads[0].address, Some(addr(3)));
+
+    // A seed after the block (or unconfirmed) did not exist then.
+    let e = trace_bitcoin(&p, &NoLabels, seed(), as_of(99), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("after block 99"), "{e}");
+}
+
 #[tokio::test]
 async fn mixed_funds_split_pro_rata() {
     // Scammer spends the 1 BTC together with 3 BTC of other funds into 2 + 1.999 BTC.
